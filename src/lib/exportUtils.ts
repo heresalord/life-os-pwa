@@ -1,4 +1,5 @@
 import type { LifeOSDatabase } from '../db'
+import { SYNCED_TABLES, enqueueOutboxItem, drainOutbox } from './sync'
 import Papa from 'papaparse'
 
 /** Trigger a browser download for a Blob. */
@@ -25,7 +26,8 @@ export async function exportTableCSV(
   label: string
 ) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const data = await (db as any)[table].toArray()
+  const allRows = await (db as any)[table].toArray()
+  const data = allRows.filter((row: Record<string, unknown>) => !row.deleted_at)
   if (!data.length) { alert(`No ${label.toLowerCase()} to export`); return }
 
   const flattened = data.map((row: Record<string, unknown>) => {
@@ -60,16 +62,15 @@ export const ALL_DEXIE_TABLES = [
   'habit_logs',
   'milestones',
   'reading_goals',
-  'notifications',
   'recurring_tasks',
   'user_settings',
   'user_profiles',
-  'outbox',
-  'sync_state',
   'conversations',
   'conversation_members',
   'messages',
 ] as const
+
+const SYNCED_TABLE_SET = new Set<string>(SYNCED_TABLES)
 
 export interface FullBackupPayload {
   schema_version: number
@@ -79,7 +80,8 @@ export interface FullBackupPayload {
 }
 
 /**
- * Export every Dexie table + the raw offline queue to a single JSON backup.
+ * Export user data tables from Dexie to a single JSON backup.
+ * Sync internals (`outbox`, `sync_state`) and ephemeral `notifications` are excluded.
  */
 export async function exportAllDataToJson(db: LifeOSDatabase) {
   const data: Record<string, unknown[]> = {}
@@ -92,20 +94,10 @@ export async function exportAllDataToJson(db: LifeOSDatabase) {
     }
   }
 
-  let offlineQueue: unknown[] = []
-  try {
-    const rawQueue = localStorage.getItem('lifeos-offline-queue')
-    if (rawQueue) {
-      offlineQueue = JSON.parse(rawQueue)
-    }
-  } catch {
-    offlineQueue = []
-  }
-
   const payload: FullBackupPayload = {
     schema_version: 2,
     exported_at: new Date().toISOString(),
-    offline_queue: offlineQueue,
+    offline_queue: [],
     data,
   }
 
@@ -114,7 +106,9 @@ export async function exportAllDataToJson(db: LifeOSDatabase) {
 }
 
 /**
- * Import all data from a backup JSON file directly into Dexie (and restore offline queue).
+ * Import user data from a backup JSON file into Dexie, enqueue an upsert per
+ * synced row into the outbox so changes reach Supabase, and clear sync cursors
+ * so delta pull reconciles cleanly.
  */
 export async function importAllDataFromJson(
   db: LifeOSDatabase,
@@ -128,35 +122,58 @@ export async function importAllDataFromJson(
 
   let totalImported = 0
   const tableCounts: Record<string, number> = {}
-
-  // Restore raw offline queue if present in v2 backup and local queue is empty
-  if (Array.isArray(rawPayload.offline_queue) && rawPayload.offline_queue.length > 0) {
-    try {
-      const existing = localStorage.getItem('lifeos-offline-queue')
-      if (!existing || existing === '[]') {
-        localStorage.setItem('lifeos-offline-queue', JSON.stringify(rawPayload.offline_queue))
-      }
-    } catch {
-      // ignore
-    }
-  }
+  const now = new Date().toISOString()
 
   for (const table of ALL_DEXIE_TABLES) {
     const rows = source[table]
-    if (Array.isArray(rows) && rows.length > 0) {
-      // Ensure user_id is assigned to current user
-      const mapped = rows.map((r: any) => ({
+    if (!Array.isArray(rows) || rows.length === 0) continue
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const dexieTable = (db as any)[table]
+    if (!dexieTable) continue
+
+    const isSynced = SYNCED_TABLE_SET.has(table)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mapped = rows.map((r: any) => {
+      const row = {
         ...r,
-        user_id: r.user_id || userId,
-      }))
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const dexieTable = (db as any)[table]
-      if (dexieTable) {
-        await dexieTable.bulkPut(mapped)
-        totalImported += mapped.length
-        tableCounts[table] = mapped.length
+        user_id: userId,
+        ...(isSynced ? { updated_at: r.updated_at || now } : {}),
       }
+      if (!row.id && table !== 'user_settings' && table !== 'conversation_members') {
+        row.id = crypto.randomUUID()
+      }
+      return row
+    })
+
+    if (isSynced) {
+      await db.transaction('rw', [dexieTable, db.outbox], async () => {
+        await dexieTable.bulkPut(mapped)
+        for (const row of mapped) {
+          const rowId = table === 'user_settings' ? userId : String(row.id)
+          await enqueueOutboxItem(
+            db,
+            table,
+            'insert',
+            rowId,
+            row as Record<string, unknown>,
+            null
+          )
+        }
+      })
+    } else {
+      await dexieTable.bulkPut(mapped)
     }
+
+    totalImported += mapped.length
+    tableCounts[table] = mapped.length
+  }
+
+  // Reset pull cursors so the next delta pull re-checks server state
+  await db.sync_state.clear()
+
+  if (navigator.onLine) {
+    void drainOutbox(db)
   }
 
   return { totalImported, tableCounts }

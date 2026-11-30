@@ -113,7 +113,22 @@ async function sendFcmNotification(
 serve(async (req) => {
   // Handle CORS
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: { 'Access-Control-Allow-Origin': '*' } })
+    return new Response('ok', {
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'authorization, content-type',
+      },
+    })
+  }
+
+  // Require service-role key (only DB triggers / cron / backend may invoke)
+  const authHeader = req.headers.get('Authorization')?.trim()
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? ''
+  if (!serviceKey || authHeader !== `Bearer ${serviceKey}`) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      headers: { 'Content-Type': 'application/json' },
+      status: 401,
+    })
   }
 
   try {

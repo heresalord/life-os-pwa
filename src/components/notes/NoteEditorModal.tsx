@@ -114,6 +114,8 @@ export function NoteEditorModal({
   // A2 / Phase 0.3: persist unsaved edits across force-quit / WebView reclaim.
   // Draft is disabled for locked notes (content must not leak to localStorage).
   const draftEnabled = !!note && open && !isLocked
+  const baseUpdatedAtRef = useRef<string | null>(note?.updated_at ?? null)
+  const lastTrackedNoteIdRef = useRef<string | null>(note?.id ?? null)
   const titleDraftKey = note ? `draft:note:${note.id}:title` : 'draft:note:none:title'
   const bodyDraftKey  = note ? `draft:note:${note.id}:body`  : 'draft:note:none:body'
   const [title, setTitle, clearTitleDraft, { isDirty: isTitleDirty }] = useDraft(
@@ -128,8 +130,23 @@ export function NoteEditorModal({
   )
 
   useEffect(() => {
-    if (open) setLocalUnlocked(false)
-  }, [note?.id, open])
+    if (!note) return
+    if (note.id !== lastTrackedNoteIdRef.current) {
+      lastTrackedNoteIdRef.current = note.id
+      baseUpdatedAtRef.current = note.updated_at ?? null
+    } else if (!isTitleDirty && !isBodyDirty && !tagsDirty && note.updated_at) {
+      baseUpdatedAtRef.current = note.updated_at
+    }
+  }, [note, isTitleDirty, isBodyDirty, tagsDirty])
+
+  useEffect(() => {
+    if (open) {
+      setLocalUnlocked(false)
+      if (note && !isTitleDirty && !isBodyDirty && !tagsDirty) {
+        baseUpdatedAtRef.current = note.updated_at ?? null
+      }
+    }
+  }, [note?.id, open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const checkSelection = () => {
     const ta = textareaRef.current
@@ -162,7 +179,11 @@ export function NoteEditorModal({
     const content = buildContent(b, t)
     if (ttl !== note.title || content !== note.content) {
       haptic('success')
-      updateNote.mutate({ id: note.id, updates: { title: ttl, content } })
+      updateNote.mutate({
+        id: note.id,
+        updates: { title: ttl, content },
+        baseUpdatedAt: baseUpdatedAtRef.current,
+      })
       // Clear draft after a confirmed save
       clearTitleDraft()
       clearBodyDraft()

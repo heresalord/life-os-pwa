@@ -5,7 +5,9 @@ import {
   AlertTriangle, ArrowRight, RotateCcw, X, Lock
 } from 'lucide-react'
 import {
-  getOrCreateUserRecoveryKey,
+  getOrCreatePendingRecoveryPhrase,
+  rotatePendingRecoveryPhrase,
+  isUserRecoveryKeyVerified,
   markUserRecoveryKeyVerified,
 } from '../../lib/recoveryKey'
 import { haptic } from '../../lib/haptic'
@@ -18,7 +20,7 @@ interface RecoveryKeyModalProps {
   onVerified?: () => void
 }
 
-type Step = 'view' | 'quiz' | 'success'
+type Step = 'active' | 'view' | 'quiz' | 'success'
 
 export function RecoveryKeyModal({
   userId,
@@ -29,17 +31,33 @@ export function RecoveryKeyModal({
 }: RecoveryKeyModalProps) {
   const [step, setStep] = useState<Step>('view')
   const [copied, setCopied] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [selectedAnswers, setSelectedAnswers] = useState<string[]>([])
   const [candidateChips, setCandidateChips] = useState<string[]>([])
+  const [phrase, setPhrase] = useState<string[]>([])
 
-  // Load or generate phrase
-  const recoveryStatus = useMemo(() => {
-    if (!userId) return null
-    return getOrCreateUserRecoveryKey(userId)
-  }, [userId])
+  // Initialize modal view whenever opened
+  useEffect(() => {
+    if (!open || !userId) return
+    setErrorMsg('')
+    setSelectedAnswers([])
+    if (isUserRecoveryKeyVerified(userId)) {
+      setStep('active')
+      setPhrase([])
+    } else {
+      setStep('view')
+      setPhrase(getOrCreatePendingRecoveryPhrase(userId))
+    }
+  }, [open, userId])
 
-  const phrase = useMemo(() => recoveryStatus?.phrase || [], [recoveryStatus])
+  const handleStartRotation = () => {
+    haptic('light')
+    setPhrase(rotatePendingRecoveryPhrase(userId))
+    setSelectedAnswers([])
+    setErrorMsg('')
+    setStep('view')
+  }
 
   // Quiz Setup: Pick 3 unique positions (#3, #7, #11 in 0-indexed)
   const quizPositions = useMemo(() => [2, 6, 10], [])
@@ -106,15 +124,28 @@ Never share these words with anyone.
   }
 
   const handleVerifyQuiz = async () => {
-    if (selectedAnswers.length !== 3) return
+    if (selectedAnswers.length !== 3 || saving) return
     const expected = quizPositions.map(pos => phrase[pos])
     const isCorrect = selectedAnswers.every((word, idx) => word === expected[idx])
 
     if (isCorrect) {
-      haptic('success')
-      await markUserRecoveryKeyVerified(userId, email)
-      setStep('success')
-      onVerified?.()
+      setSaving(true)
+      setErrorMsg('')
+      try {
+        await markUserRecoveryKeyVerified(userId, email, phrase)
+        haptic('success')
+        setStep('success')
+        onVerified?.()
+      } catch (err: unknown) {
+        haptic('error')
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Could not save recovery key to server. Please check your connection and try again.'
+        )
+      } finally {
+        setSaving(false)
+      }
     } else {
       haptic('error')
       setErrorMsg('Incorrect word order. Please check your written phrase and try again.')
@@ -132,6 +163,51 @@ Never share these words with anyone.
         >
           {/* Top handle on mobile */}
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
+
+          {/* ── STEP 0: Already Verified ─────────────────────────────────── */}
+          {step === 'active' && (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-xl bg-success/10 border border-success/20 flex items-center justify-center text-success">
+                    <ShieldCheck size={18} />
+                  </div>
+                  <div>
+                    <Dialog.Title className="text-base font-display font-bold text-text">
+                      Master Recovery Key Active
+                    </Dialog.Title>
+                    <p className="text-xs text-text-secondary">
+                      Verified & stored securely on the server
+                    </p>
+                  </div>
+                </div>
+                <Dialog.Close aria-label="Close" className="p-1 text-text-muted hover:text-text rounded-lg">
+                  <X size={18} />
+                </Dialog.Close>
+              </div>
+
+              <div className="bg-surface-2 border border-border rounded-2xl p-4 text-xs text-text-secondary leading-relaxed">
+                For your security, Kairo does not keep your 12-word phrase on this device after you verify it. Keep the copy you saved in a safe offline place.
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleStartRotation}
+                  className="w-full py-3 bg-surface-2 hover:bg-muted border border-border text-text font-semibold text-xs rounded-xl transition-colors"
+                >
+                  Generate New Recovery Key (Replaces Current)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  className="w-full py-3 bg-accent text-bg font-semibold text-sm rounded-xl hover:bg-accent-dim transition-colors"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* ── STEP 1: View 12 Words ────────────────────────────────────── */}
           {step === 'view' && (
@@ -300,10 +376,10 @@ Never share these words with anyone.
                 </button>
                 <button
                   onClick={handleVerifyQuiz}
-                  disabled={selectedAnswers.length !== 3}
+                  disabled={selectedAnswers.length !== 3 || saving}
                   className="flex-1 py-3 bg-accent text-bg font-semibold text-sm rounded-xl hover:bg-accent-dim transition-all disabled:opacity-40 flex items-center justify-center gap-2"
                 >
-                  Verify & Protect Account
+                  {saving ? 'Saving…' : 'Verify & Protect Account'}
                 </button>
               </div>
             </div>

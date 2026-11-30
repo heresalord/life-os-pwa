@@ -15,7 +15,6 @@ import {
   ArrowRight,
   ArrowLeft,
 } from 'lucide-react'
-import { hashRecoveryPhrase } from '../../lib/recoveryKey'
 import { haptic } from '../../lib/haptic'
 
 type AuthView = 'signin' | 'magic' | 'recovery'
@@ -76,7 +75,7 @@ export function SignInPage() {
     setLoading(true)
     clearMsg()
 
-    const words = recoveryPhrase.trim().toLowerCase().split(/\s+/)
+    const words = recoveryPhrase.trim().toLowerCase().split(/\s+/).filter(Boolean)
     if (words.length !== 12) {
       haptic('error')
       setMsg({
@@ -87,56 +86,45 @@ export function SignInPage() {
       return
     }
 
-    if (recoveryNewPassword.length < 6) {
+    if (recoveryNewPassword.length < 8) {
       haptic('error')
-      setMsg({ text: 'New password must be at least 6 characters.', type: 'error' })
+      setMsg({ text: 'New password must be at least 8 characters.', type: 'error' })
       setLoading(false)
       return
     }
 
     try {
-      const computedHash = await hashRecoveryPhrase(words, email)
+      const normalizedEmail = email.trim().toLowerCase()
+      const { data, error: fnErr } = await supabase.functions.invoke('recover-account', {
+        body: {
+          email: normalizedEmail,
+          phrase: words.join(' '),
+          new_password: recoveryNewPassword,
+        },
+      })
 
-      const emailKey = `life_os_recovery_hash_${email.toLowerCase().trim()}`
-      const storedRaw = localStorage.getItem(emailKey)
-      let storedHash: string | null = null
-      if (storedRaw) {
-        try {
-          storedHash = JSON.parse(storedRaw)?.hash
-        } catch {
-          // ignore
-        }
-      }
-
-      if (!storedHash) {
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i)
-          if (k?.startsWith('life_os_recovery_')) {
-            try {
-              const val = JSON.parse(localStorage.getItem(k) || '{}')
-              if (
-                val.hash === computedHash ||
-                (val.phrase && val.phrase.join(' ') === words.join(' '))
-              ) {
-                storedHash = computedHash
-                break
-              }
-            } catch {
-              // ignore
+      if (fnErr || !data?.ok) {
+        let errMessage = 'Invalid email or recovery phrase.'
+        if (data?.error && typeof data.error === 'string') {
+          errMessage = data.error
+        } else if (fnErr) {
+          try {
+            const ctx = (fnErr as { context?: Response }).context
+            if (ctx && typeof ctx.json === 'function') {
+              const body = await ctx.json()
+              if (body?.error) errMessage = body.error
             }
+          } catch {
+            // fallback to generic message
           }
         }
-      }
-
-      if (storedHash && storedHash !== computedHash) {
         haptic('error')
-        setMsg({ text: 'Invalid recovery phrase for this account.', type: 'error' })
-        setLoading(false)
+        setMsg({ text: errMessage, type: 'error' })
         return
       }
 
       const { error: signInErr } = await supabase.auth.signInWithPassword({
-        email,
+        email: normalizedEmail,
         password: recoveryNewPassword,
       })
 
@@ -146,31 +134,16 @@ export function SignInPage() {
         return
       }
 
-      const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-        email,
-        password: recoveryNewPassword,
+      haptic('success')
+      setMsg({
+        text: 'Password updated! Please sign in with your new password.',
+        type: 'success',
       })
-
-      if (signUpData?.session) {
-        haptic('success')
-        navigate('/')
-      } else if (signUpErr && signUpErr.message.includes('already registered')) {
-        haptic('success')
-        setMsg({
-          text: '✓ Recovery Key verified! Please sign in with your updated credentials.',
-          type: 'success',
-        })
-      } else {
-        haptic('success')
-        setMsg({
-          text: '✓ Recovery Key verified! Account restored. You can now sign in.',
-          type: 'success',
-        })
-      }
-    } catch (err: any) {
+      setView('signin')
+    } catch {
       haptic('error')
       setMsg({
-        text: err.message || 'Recovery failed. Please check your phrase and try again.',
+        text: 'Recovery failed. Please check your connection, phrase, and try again.',
         type: 'error',
       })
     } finally {
@@ -363,9 +336,9 @@ export function SignInPage() {
                 id="recovery-new-password"
                 type={showRecoveryPassword ? 'text' : 'password'}
                 required
-                minLength={6}
+                minLength={8}
                 autoComplete="new-password"
-                placeholder="Min. 6 characters"
+                placeholder="Min. 8 characters"
                 value={recoveryNewPassword}
                 onChange={e => setRecoveryNewPassword(e.target.value)}
                 className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-4 py-2.5 pr-11 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150"

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from './useAuth'
-import { isUserRecoveryKeyVerified } from '../lib/recoveryKey'
+import { isUserRecoveryKeyVerified, syncRecoveryKeyStatusFromServer } from '../lib/recoveryKey'
 
 export function useRecoveryKeyStatus() {
   const { user } = useAuth()
@@ -16,8 +16,10 @@ export function useRecoveryKeyStatus() {
 
   useEffect(() => {
     checkStatus()
+    if (user?.id) {
+      void syncRecoveryKeyStatusFromServer(user.id).then(setIsVerified)
+    }
 
-    // Listen to storage events or custom verification events
     const handleStorage = (e: StorageEvent) => {
       if (e.key?.startsWith('life_os_recovery_')) {
         checkStatus()
@@ -31,7 +33,7 @@ export function useRecoveryKeyStatus() {
       window.removeEventListener('storage', handleStorage)
       window.removeEventListener('recovery-key-updated', checkStatus)
     }
-  }, [checkStatus])
+  }, [user?.id, checkStatus])
 
   return {
     isVerified,

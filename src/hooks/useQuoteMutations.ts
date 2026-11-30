@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useDb } from '../db/DbContext'
-import { enqueueSync } from '../db/syncQueue'
+import { enqueueOutboxItem } from '../lib/sync'
 import { useAuth } from './useAuth'
-
 import { QK } from '../lib/queryKeys'
 
 /**
@@ -15,22 +14,27 @@ export function useQuoteMutations(bookId: string) {
   const qc = useQueryClient()
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: QK.quotes(user?.id ?? '', bookId) })
+    qc.invalidateQueries({ queryKey: QK.quotes(user?.id ?? '', null) })
   }
 
   const addQuote = useMutation({
     mutationFn: async (payload: { text: string; page?: number | null }) => {
       if (!user) return
+      const now = new Date().toISOString()
       const quote = {
         id: crypto.randomUUID(),
         user_id: user.id,
         book_id: bookId,
         text: payload.text.trim(),
         page: payload.page ?? null,
-        date: new Date().toISOString().split('T')[0],
-        created_at: new Date().toISOString(),
+        date: now.split('T')[0],
+        created_at: now,
+        updated_at: now,
       }
-      await db.quotes.add(quote as Parameters<typeof db.quotes.add>[0])
-      await enqueueSync('quotes', 'insert', quote)
+      await db.transaction('rw', [db.quotes, db.outbox], async () => {
+        await db.quotes.add(quote as Parameters<typeof db.quotes.add>[0])
+        await enqueueOutboxItem(db, 'quotes', 'insert', quote.id, quote, null)
+      })
       return quote
     },
     onSuccess: () => invalidate(),
@@ -38,8 +42,15 @@ export function useQuoteMutations(bookId: string) {
 
   const deleteQuote = useMutation({
     mutationFn: async (id: string) => {
-      await db.quotes.delete(id)
-      await enqueueSync('quotes', 'delete', { id })
+      const now = new Date().toISOString()
+      await db.transaction('rw', [db.quotes, db.outbox], async () => {
+        await db.quotes.delete(id)
+        await enqueueOutboxItem(db, 'quotes', 'delete', id, {
+          id,
+          deleted_at: now,
+          updated_at: now,
+        })
+      })
     },
     onSuccess: () => invalidate(),
   })

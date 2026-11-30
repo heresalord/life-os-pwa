@@ -505,7 +505,11 @@ export function DailyLogPage() {
     const finalContent = hashtags.length > 0 ? applyTags(content, hashtags) : content
 
     if (noteId) {
-      await updateNote.mutateAsync({ id: noteId, updates: { content: finalContent } })
+      await updateNote.mutateAsync({
+        id: noteId,
+        updates: { content: finalContent },
+        baseUpdatedAt: fresh?.updated_at ?? null,
+      })
     } else {
       await addNote.mutateAsync({
         title,
@@ -542,7 +546,11 @@ export function DailyLogPage() {
       const finalContent = hashtags.length > 0 ? applyTags(merged, hashtags) : merged
 
       if (noteId) {
-        await updateNote.mutateAsync({ id: noteId, updates: { content: finalContent } })
+        await updateNote.mutateAsync({
+          id: noteId,
+          updates: { content: finalContent },
+          baseUpdatedAt: fresh?.updated_at ?? null,
+        })
       } else {
         await addNote.mutateAsync({
           title: journalNoteTitle(activeDate),

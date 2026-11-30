@@ -102,9 +102,18 @@ export function useNoteMutations() {
   })
 
   const updateNote = useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
+    mutationFn: async ({
+      id,
+      updates,
+      baseUpdatedAt: providedBaseUpdatedAt,
+    }: {
+      id: string
+      updates: Record<string, unknown>
+      baseUpdatedAt?: string | null
+    }) => {
       const existing = await db.notes.get(id)
-      const baseUpdatedAt = existing?.updated_at || null
+      const baseUpdatedAt =
+        providedBaseUpdatedAt !== undefined ? providedBaseUpdatedAt : (existing?.updated_at || null)
       const newContent = (updates.content as string | undefined) ?? existing?.content ?? ''
       const withTs = {
         ...updates,

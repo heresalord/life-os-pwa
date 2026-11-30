@@ -203,6 +203,13 @@ export function DashboardPage() {
 
   const layoutReadyRef = useRef(false)
   const addMenuRef     = useRef<HTMLDivElement>(null)
+  const saveTimerRef   = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    }
+  }, [])
 
   // 1. Sync from Supabase
   useEffect(() => {
@@ -239,31 +246,46 @@ export function DashboardPage() {
   }, [showAddMenu])
 
   const saveLayout = useCallback((updated: DashboardWidgetPref[]) => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     setWidgetPrefs(updated)
     upsert.mutate({ dashboard_widgets: updated as any })
   }, [upsert])
 
-  // Layout is readonly in v2 types; _layouts is the per-breakpoint map (unused)
+  const mergeLayoutPrefs = useCallback((
+    prev: DashboardWidgetPref[],
+    currentLayout: readonly { i: string; x: number; y: number; w: number; h: number }[]
+  ): DashboardWidgetPref[] => {
+    const updated = prev.map(pref => {
+      if (!pref.visible) return pref
+      const match = currentLayout.find(l => l.i === pref.id)
+      if (!match) return pref
+      return { ...pref, x: match.x, y: match.y, size: { w: match.w, h: match.h } }
+    })
+    const sorted = [...updated].sort((a, b) => {
+      if (!a.visible && !b.visible) return a.order - b.order
+      if (!a.visible) return 1
+      if (!b.visible) return -1
+      return a.y - b.y || a.x - b.x
+    })
+    return sorted.map((p, idx) => ({ ...p, order: idx }))
+  }, [])
+
+  // Only update local state during drag/resize ticks; never upsert per tick
   const handleLayoutChange = useCallback((currentLayout: readonly { i: string; x: number; y: number; w: number; h: number }[]) => {
     if (!layoutReadyRef.current) return
-    setWidgetPrefs(prev => {
-      const updated = prev.map(pref => {
-        if (!pref.visible) return pref
-        const match = currentLayout.find(l => l.i === pref.id)
-        if (!match) return pref
-        return { ...pref, x: match.x, y: match.y, size: { w: match.w, h: match.h } }
-      })
-      const sorted = [...updated].sort((a, b) => {
-        if (!a.visible && !b.visible) return a.order - b.order
-        if (!a.visible) return 1
-        if (!b.visible) return -1
-        return a.y - b.y || a.x - b.x
-      })
-      const finalized = sorted.map((p, idx) => ({ ...p, order: idx }))
+    setWidgetPrefs(prev => mergeLayoutPrefs(prev, currentLayout))
+  }, [mergeLayoutPrefs])
+
+  // Persist layout once on drag stop or resize stop (debounced)
+  const handleLayoutCommit = useCallback((currentLayout: readonly { i: string; x: number; y: number; w: number; h: number }[]) => {
+    if (!layoutReadyRef.current) return
+    const finalized = mergeLayoutPrefs(widgetPrefs, currentLayout)
+    setWidgetPrefs(finalized)
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => {
       upsert.mutate({ dashboard_widgets: finalized as any })
-      return finalized
-    })
-  }, [upsert])
+    }, 300)
+  }, [mergeLayoutPrefs, widgetPrefs, upsert])
 
   const handleDragEndMobile = useCallback((result: DropResult) => {
     if (!result.destination) return
@@ -477,6 +499,8 @@ export function DashboardPage() {
             isResizable={isEditing}
             draggableHandle=".widget-drag-handle"
             onLayoutChange={handleLayoutChange}
+            onDragStop={handleLayoutCommit}
+            onResizeStop={handleLayoutCommit}
             className="layout"
           >
             {gridWidgets.map(pref => {

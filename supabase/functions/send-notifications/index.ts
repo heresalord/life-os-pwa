@@ -4,19 +4,36 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4"
 serve(async (req) => {
   // Handle CORS
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: { 'Access-Control-Allow-Origin': '*' } })
+    return new Response('ok', {
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'authorization, content-type',
+      },
+    })
+  }
+
+  // Require service-role key (only scheduled cron / backend may invoke)
+  const authHeader = req.headers.get('Authorization')?.trim()
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? ''
+  if (!serviceKey || authHeader !== `Bearer ${serviceKey}`) {
+    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+      headers: { 'Content-Type': 'application/json' },
+      status: 401,
+    })
   }
 
   try {
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      serviceKey
     )
+
+    const dedupeCutoff = new Date(Date.now() - 55 * 60 * 1000).toISOString()
 
     /**
      * Dispatches a notification via the notify() DB function.
-     * This respects user preferences (in_app / email / push) and
-     * records payload for downstream delivery — unlike a raw INSERT.
+     * Deduplicates within the same hour window so repeated invocations
+     * cannot send duplicate reminders.
      */
     async function dispatchNotification(
       userId: string,
@@ -26,6 +43,19 @@ serve(async (req) => {
       actionUrl: string,
       extra: Record<string, unknown> = {}
     ) {
+      const { data: recent } = await supabaseClient
+        .from('notifications')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('type', type)
+        .gte('created_at', dedupeCutoff)
+        .limit(1)
+
+      if (recent && recent.length > 0) {
+        console.log(`[notify] Skipping duplicate "${type}" for user ${userId} within 55m window`)
+        return
+      }
+
       const { error } = await supabaseClient.rpc('notify', {
         p_user_id: userId,
         p_type: type,

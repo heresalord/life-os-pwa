@@ -14,6 +14,7 @@ export interface ConfirmDialogProps {
   cancelLabel?: string
   onConfirm: () => void
   onCancel?: () => void
+  secondaryAction?: { label: string; onClick: () => void }
   danger?: boolean
   variant?: 'default' | 'danger'
 }
@@ -29,6 +30,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   onConfirm,
   onCancel,
+  secondaryAction,
   danger,
   variant,
 }: ConfirmDialogProps) {
@@ -81,26 +83,37 @@ export function ConfirmDialog({
             {resolvedDesc}
           </Dialog.Description>
 
-          <div className="flex gap-2">
-            <Dialog.Close asChild>
+          <div className="flex flex-col gap-2">
+            {secondaryAction && (
               <button
-                onClick={onCancel}
-                className="flex-1 py-3 bg-surface-2 border border-border text-text-secondary hover:text-text font-medium text-sm rounded-xl transition-colors"
+                type="button"
+                onClick={secondaryAction.onClick}
+                className="w-full py-2.5 bg-accent/15 border border-accent/30 text-accent hover:bg-accent/25 font-semibold text-sm rounded-xl transition-colors"
               >
-                {cancelLabel}
+                {secondaryAction.label}
               </button>
-            </Dialog.Close>
-            <button
-              onClick={handleConfirm}
-              className={clsx(
-                'flex-1 py-3 font-medium text-sm rounded-xl transition-colors',
-                isDanger
-                  ? 'bg-danger text-bg hover:bg-danger/90'
-                  : 'bg-accent text-bg hover:bg-accent-dim'
-              )}
-            >
-              {resolvedConfirm}
-            </button>
+            )}
+            <div className="flex gap-2">
+              <Dialog.Close asChild>
+                <button
+                  onClick={onCancel}
+                  className="flex-1 py-3 bg-surface-2 border border-border text-text-secondary hover:text-text font-medium text-sm rounded-xl transition-colors"
+                >
+                  {cancelLabel}
+                </button>
+              </Dialog.Close>
+              <button
+                onClick={handleConfirm}
+                className={clsx(
+                  'flex-1 py-3 font-medium text-sm rounded-xl transition-colors',
+                  isDanger
+                    ? 'bg-danger text-bg hover:bg-danger/90'
+                    : 'bg-accent text-bg hover:bg-accent-dim'
+                )}
+              >
+                {resolvedConfirm}
+              </button>
+            </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -1,3 +1,5 @@
+import { supabase } from './supabase'
+
 // ── Master Recovery Key Utilities (BIP-39 standard wordlist) ─────────────────
 
 // 1024 curated BIP-39 English words
@@ -240,62 +242,175 @@ export async function hashRecoveryPhrase(phrase: string | string[], email: strin
 }
 
 /**
- * Storage key helper
+ * Storage key helpers
+ *
+ * Security:
+ * - Never persist the plaintext 12-word phrase in localStorage.
+ * - While the user is in the middle of backing up their phrase, keep it only in
+ *   sessionStorage so it clears when the tab/app closes and immediately after
+ *   verification succeeds.
+ * - Server-side verification hash lives in public.user_recovery_keys via RPC.
  */
 const STORAGE_PREFIX = 'life_os_recovery_'
+const SESSION_PENDING_PREFIX = 'kairo_pending_recovery_'
 
 export interface RecoveryKeyStatus {
-  phrase: string[]
   verified: boolean
-  createdAt: string
-  hash?: string
+  verifiedAt?: string
 }
 
-/**
- * Get or create the recovery key for the current user.
- */
-export function getOrCreateUserRecoveryKey(userId: string): RecoveryKeyStatus {
-  const key = `${STORAGE_PREFIX}${userId}`
-  const raw = localStorage.getItem(key)
-  if (raw) {
-    try {
-      return JSON.parse(raw) as RecoveryKeyStatus
-    } catch {
-      // ignore
-    }
-  }
-
-  // Create new key
-  const phrase = generateRecoveryPhrase()
-  const newStatus: RecoveryKeyStatus = {
-    phrase,
-    verified: false,
-    createdAt: new Date().toISOString(),
-  }
-  localStorage.setItem(key, JSON.stringify(newStatus))
-  return newStatus
-}
-
-/**
- * Mark user's recovery key as verified and save the cryptographic hash.
- */
-export async function markUserRecoveryKeyVerified(userId: string, email: string): Promise<string> {
-  const key = `${STORAGE_PREFIX}${userId}`
-  const status = getOrCreateUserRecoveryKey(userId)
-  status.verified = true
-  const hash = await hashRecoveryPhrase(status.phrase, email)
-  status.hash = hash
-  localStorage.setItem(key, JSON.stringify(status))
-
-  // Also save a global map for offline recovery by email lookup on this device
+function scrubLegacyRecoveryStorage(userId?: string | null): void {
   try {
-    const emailKey = `life_os_recovery_hash_${email.toLowerCase().trim()}`
-    localStorage.setItem(emailKey, JSON.stringify({ userId, hash, verifiedAt: new Date().toISOString() }))
+    const keysToDelete: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k?.startsWith('life_os_recovery_hash_')) {
+        keysToDelete.push(k)
+      }
+    }
+    for (const k of keysToDelete) {
+      localStorage.removeItem(k)
+    }
+
+    if (userId) {
+      const key = `${STORAGE_PREFIX}${userId}`
+      const raw = localStorage.getItem(key)
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>
+        if ('phrase' in parsed || 'hash' in parsed) {
+          if (parsed.verified) {
+            localStorage.setItem(
+              key,
+              JSON.stringify({
+                verified: true,
+                verifiedAt: typeof parsed.verifiedAt === 'string' ? parsed.verifiedAt : new Date().toISOString(),
+              })
+            )
+          } else {
+            localStorage.removeItem(key)
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Get or generate a pending 12-word phrase in sessionStorage (never localStorage).
+ */
+export function getOrCreatePendingRecoveryPhrase(userId: string): string[] {
+  const sessionKey = `${SESSION_PENDING_PREFIX}${userId}`
+  try {
+    const raw = sessionStorage.getItem(sessionKey)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length === 12) {
+        return parsed
+      }
+    }
   } catch {
     // ignore
   }
 
+  const phrase = generateRecoveryPhrase()
+  try {
+    sessionStorage.setItem(sessionKey, JSON.stringify(phrase))
+  } catch {
+    // ignore
+  }
+  return phrase
+}
+
+/**
+ * Generate a fresh pending 12-word phrase (used when rotating an existing key).
+ */
+export function rotatePendingRecoveryPhrase(userId: string): string[] {
+  const sessionKey = `${SESSION_PENDING_PREFIX}${userId}`
+  const phrase = generateRecoveryPhrase()
+  try {
+    sessionStorage.setItem(sessionKey, JSON.stringify(phrase))
+  } catch {
+    // ignore
+  }
+  return phrase
+}
+
+/**
+ * Mark user's recovery key as verified by storing ONLY the cryptographic hash
+ * on the server, then clearing the plaintext phrase from sessionStorage.
+ */
+export async function markUserRecoveryKeyVerified(
+  userId: string,
+  email: string,
+  phrase: string[]
+): Promise<string> {
+  if (!navigator.onLine) {
+    throw new Error('An internet connection is required to verify and save your recovery key.')
+  }
+
+  const hash = await hashRecoveryPhrase(phrase, email)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { error } = await (supabase as any).rpc('set_recovery_key_hash', { p_hash: hash })
+  if (error) {
+    throw new Error(error.message || 'Failed to save recovery key to server.')
+  }
+
+  try {
+    sessionStorage.removeItem(`${SESSION_PENDING_PREFIX}${userId}`)
+  } catch {
+    // ignore
+  }
+
+  scrubLegacyRecoveryStorage(userId)
+
+  try {
+    const key = `${STORAGE_PREFIX}${userId}`
+    const status: RecoveryKeyStatus = {
+      verified: true,
+      verifiedAt: new Date().toISOString(),
+    }
+    localStorage.setItem(key, JSON.stringify(status))
+  } catch {
+    // ignore
+  }
+
+  window.dispatchEvent(new Event('recovery-key-updated'))
   return hash
+}
+
+/**
+ * Sync verification status from server so a new device reflects whether a
+ * recovery key is already registered.
+ */
+export async function syncRecoveryKeyStatusFromServer(userId: string): Promise<boolean> {
+  scrubLegacyRecoveryStorage(userId)
+  if (!navigator.onLine) {
+    return isUserRecoveryKeyVerified(userId)
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any).rpc('has_recovery_key')
+    if (error) {
+      return isUserRecoveryKeyVerified(userId)
+    }
+
+    const key = `${STORAGE_PREFIX}${userId}`
+    if (data === true) {
+      localStorage.setItem(
+        key,
+        JSON.stringify({ verified: true, verifiedAt: new Date().toISOString() })
+      )
+    } else {
+      localStorage.removeItem(key)
+    }
+    window.dispatchEvent(new Event('recovery-key-updated'))
+    return data === true
+  } catch {
+    return isUserRecoveryKeyVerified(userId)
+  }
 }
 
 /**
@@ -303,6 +418,7 @@ export async function markUserRecoveryKeyVerified(userId: string, email: string)
  */
 export function isUserRecoveryKeyVerified(userId?: string | null): boolean {
   if (!userId) return true
+  scrubLegacyRecoveryStorage(userId)
   const key = `${STORAGE_PREFIX}${userId}`
   const raw = localStorage.getItem(key)
   if (!raw) return false

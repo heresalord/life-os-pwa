@@ -20,8 +20,12 @@ export function useDailyLogStreak(): DailyLogStreakStats {
   const db = useDb()
   const { timezone } = useAppStore()
 
-  // Reactively fetch all records from local Dexie database
-  const records = useLiveQuery(() => db.daily_records.toArray()) || []
+  // Reactively fetch active records from local Dexie database
+  const rawRecords = useLiveQuery(() => db.daily_records.toArray()) || []
+  const records = useMemo(
+    () => rawRecords.filter(r => !(r as { deleted_at?: string | null }).deleted_at),
+    [rawRecords]
+  )
 
   return useMemo(() => {
     const todayStr = getUserLocalDate(timezone)

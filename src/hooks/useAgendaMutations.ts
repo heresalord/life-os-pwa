@@ -1,15 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useDb } from '../db/DbContext'
-import { enqueueSync } from '../db/syncQueue'
+import { enqueueOutboxItem } from '../lib/sync'
 import { useAuth } from './useAuth'
-
 import { QK } from '../lib/queryKeys'
 
 type AnyItem = { id: string; [key: string]: unknown }
-
-async function writeAgenda(op: 'insert' | 'update' | 'delete', payload: Record<string, unknown>) {
-  await enqueueSync('agenda_blocks', op, payload)
-}
 
 export function getActualBlockId(id: string): string {
   if (id.startsWith('virtual__')) {
@@ -32,8 +27,17 @@ export function useAgendaMutations(date: string) {
   const invalidate = () => qc.invalidateQueries({ queryKey: QK.agendaAll() })
 
   const addBlock = useMutation({
-    mutationFn: async (payload: { description: string; start_time: string; end_time: string; date: string; all_day?: boolean; recurrence?: any }) => {
+    mutationFn: async (payload: {
+      description: string
+      start_time: string
+      end_time: string
+      date: string
+      all_day?: boolean
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      recurrence?: any
+    }) => {
       if (!user) return
+      const now = new Date().toISOString()
       const block = {
         id: crypto.randomUUID(),
         user_id: user.id,
@@ -43,10 +47,13 @@ export function useAgendaMutations(date: string) {
         end_time: payload.end_time,
         all_day: payload.all_day ?? false,
         recurrence: payload.recurrence ?? null,
-        created_at: new Date().toISOString(),
+        created_at: now,
+        updated_at: now,
       }
-      await db.agenda_blocks.add(block as Parameters<typeof db.agenda_blocks.add>[0])
-      await writeAgenda('insert', block)
+      await db.transaction('rw', [db.agenda_blocks, db.outbox], async () => {
+        await db.agenda_blocks.add(block as Parameters<typeof db.agenda_blocks.add>[0])
+        await enqueueOutboxItem(db, 'agenda_blocks', 'insert', block.id, block, null)
+      })
       return block
     },
     onMutate: async (payload) => {
@@ -75,16 +82,34 @@ export function useAgendaMutations(date: string) {
   const updateBlock = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
       const originalId = getActualBlockId(id)
-      await db.agenda_blocks.update(originalId, updates as Partial<Parameters<typeof db.agenda_blocks.put>[0]>)
-      const updated = await db.agenda_blocks.get(originalId)
-      if (updated) await writeAgenda('update', updated as Record<string, unknown>)
+      const now = new Date().toISOString()
+      await db.transaction('rw', [db.agenda_blocks, db.outbox], async () => {
+        const existing = await db.agenda_blocks.get(originalId)
+        await db.agenda_blocks.update(
+          originalId,
+          { ...updates, updated_at: now } as Partial<Parameters<typeof db.agenda_blocks.put>[0]>
+        )
+        const updated = await db.agenda_blocks.get(originalId)
+        if (updated) {
+          await enqueueOutboxItem(
+            db,
+            'agenda_blocks',
+            'update',
+            originalId,
+            updated as unknown as Record<string, unknown>,
+            existing?.updated_at || null
+          )
+        }
+      })
     },
     onMutate: async ({ id, updates }) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
       const originalId = getActualBlockId(id)
       qc.setQueryData<AnyItem[]>(queryKey, old =>
-        (old ?? []).map(b => (b.id === id || getActualBlockId(b.id) === originalId) ? { ...b, ...updates } : b)
+        (old ?? []).map(b =>
+          b.id === id || getActualBlockId(b.id) === originalId ? { ...b, ...updates } : b
+        )
       )
       return { previous }
     },
@@ -97,14 +122,23 @@ export function useAgendaMutations(date: string) {
   const deleteBlock = useMutation({
     mutationFn: async (id: string) => {
       const originalId = getActualBlockId(id)
-      await db.agenda_blocks.delete(originalId)
-      await writeAgenda('delete', { id: originalId })
+      const now = new Date().toISOString()
+      await db.transaction('rw', [db.agenda_blocks, db.outbox], async () => {
+        await db.agenda_blocks.delete(originalId)
+        await enqueueOutboxItem(db, 'agenda_blocks', 'delete', originalId, {
+          id: originalId,
+          deleted_at: now,
+          updated_at: now,
+        })
+      })
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
       const originalId = getActualBlockId(id)
-      qc.setQueryData<AnyItem[]>(queryKey, old => (old ?? []).filter(b => b.id !== id && getActualBlockId(b.id) !== originalId))
+      qc.setQueryData<AnyItem[]>(queryKey, old =>
+        (old ?? []).filter(b => b.id !== id && getActualBlockId(b.id) !== originalId)
+      )
       return { previous }
     },
     onError: (_err, _vars, ctx) => {

@@ -16,6 +16,13 @@ import { useSyncStore } from '../store/useSyncStore'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { queryClient } from './queryClient'
+import { QK } from './queryKeys'
+import {
+  getBackoffMs,
+  isPermanentSyncError,
+  parseDeltaCursor,
+  formatDeltaCursor,
+} from './syncHelpers'
 import type { LifeOSDatabase } from '../db'
 import type { OutboxRow } from '../db/schema'
 import type { RealtimeChannel } from '@supabase/supabase-js'
@@ -61,21 +68,68 @@ export interface OfflineQueueItem {
   next_retry_at?: number
 }
 
-const LEGACY_QUEUE_KEY = 'lifeos-offline-queue'
-const MAX_ATTEMPTS = 5
+export { isPermanentSyncError }
 
-// Exponential backoff: 5s, 30s, 2m, 10m
-function getBackoffMs(attempts: number): number {
-  if (attempts <= 1) return 5_000
-  if (attempts === 2) return 30_000
-  if (attempts === 3) return 120_000
-  return 600_000
+const LEGACY_QUEUE_KEY = 'lifeos-offline-queue'
+const PULL_BATCH_SIZE = 500
+const REALTIME_SAFETY_PULL_MS = 5 * 60_000
+const FALLBACK_POLL_MS = 60_000
+
+function invalidateTableQueries(table: string): void {
+  switch (table) {
+    case 'notes':
+      queryClient.invalidateQueries({ queryKey: QK.notesAll() })
+      queryClient.invalidateQueries({ queryKey: ['trash', 'notes'] })
+      break
+    case 'inbox_items':
+      queryClient.invalidateQueries({ queryKey: QK.inboxAll() })
+      break
+    case 'tasks':
+      queryClient.invalidateQueries({ queryKey: QK.tasksAll() })
+      break
+    case 'transactions':
+      queryClient.invalidateQueries({ queryKey: QK.transactionsAll() })
+      queryClient.invalidateQueries({ queryKey: QK.transactionsRangeAll() })
+      break
+    case 'daily_records':
+      queryClient.invalidateQueries({ queryKey: QK.dailyRecordsAll() })
+      queryClient.invalidateQueries({ queryKey: QK.dailyRecordsRangeAll() })
+      break
+    case 'goals':
+      queryClient.invalidateQueries({ queryKey: QK.goalsAll() })
+      queryClient.invalidateQueries({ queryKey: QK.goalsDetailAll() })
+      break
+    case 'habit_logs':
+      queryClient.invalidateQueries({ queryKey: QK.habitLogsAll() })
+      break
+    case 'milestones':
+      queryClient.invalidateQueries({ queryKey: QK.milestonesAll() })
+      break
+    case 'goal_events':
+      queryClient.invalidateQueries({ queryKey: QK.goalEventsAll() })
+      break
+    case 'books':
+      queryClient.invalidateQueries({ queryKey: QK.booksAll() })
+      queryClient.invalidateQueries({ queryKey: QK.booksDetailAll() })
+      break
+    case 'quotes':
+      queryClient.invalidateQueries({ queryKey: QK.quotesAll() })
+      break
+    case 'agenda_blocks':
+      queryClient.invalidateQueries({ queryKey: QK.agendaAll() })
+      break
+    default:
+      queryClient.invalidateQueries({ queryKey: [table] })
+      break
+  }
 }
 
 // Module-level active state
 let activeDb: LifeOSDatabase | null = null
 let activeUserId: string | null = null
 let realtimeChannel: RealtimeChannel | null = null
+let isRealtimeConnected = false
+let lastSafetyPullAt = 0
 
 let intervalId: ReturnType<typeof setInterval> | null = null
 let onOnlineHandler:  (() => void) | null = null
@@ -181,37 +235,14 @@ export async function enqueueOutboxItem(
 
   await db.outbox.add(outboxItem)
   inMemoryPendingRowKeys.add(rowKey)
-  await refreshSyncStoreCounts(db)
 
-  // Trigger background drain if online
-  if (navigator.onLine) {
-    void drainOutbox(db)
-  }
-}
-
-// Backwards-compatible enqueue called by syncQueue.ts
-export async function syncToSupabase(
-  table: string,
-  operation: 'insert' | 'update' | 'delete',
-  payload: Record<string, unknown>
-): Promise<void> {
-  const rowId = String(payload.id || '')
-  if (activeDb) {
-    await enqueueOutboxItem(activeDb, table, operation, rowId, payload)
-  } else {
-    // If db instance not registered yet, fallback to localStorage temporarily
-    const q: OfflineQueueItem[] = JSON.parse(localStorage.getItem(LEGACY_QUEUE_KEY) ?? '[]')
-    q.push({
-      id: crypto.randomUUID(),
-      table,
-      op: operation,
-      payload,
-      ts: Date.now(),
-      retries: 0,
-      status: 'pending',
-    })
-    localStorage.setItem(LEGACY_QUEUE_KEY, JSON.stringify(q))
-  }
+  // Defer store refresh and drain until after any enclosing Dexie transaction commits
+  queueMicrotask(() => {
+    void refreshSyncStoreCounts(db)
+    if (navigator.onLine) {
+      void drainOutbox(db)
+    }
+  })
 }
 
 // ── Single-Flight Outbox Drain Worker ─────────────────────────────────────────
@@ -229,42 +260,80 @@ export async function drainOutbox(db = activeDb, force = false): Promise<void> {
         return
       }
 
-      const items = await db.outbox.orderBy('seq').toArray()
-      if (items.length === 0) {
+      const initialItems = await db.outbox.orderBy('seq').toArray()
+      if (initialItems.length === 0) {
         await refreshSyncStoreCounts(db)
         return
       }
 
       useSyncStore.getState().setIsSyncing(true)
-      const now = Date.now()
 
-      for (const item of items) {
-        if (!item.seq) continue
+      const blockedOrFailedRowKeys = new Set<string>()
+      const maxPasses = 10
 
-        // Skip blocked items unless forced (e.g. Settings -> "Retry now")
-        if (item.status === 'blocked' && !force) continue
-        // Skip items in exponential backoff window unless forced
-        if (item.next_retry_at && item.next_retry_at > now && !force) continue
+      for (let pass = 0; pass < maxPasses; pass++) {
+        const items = pass === 0 ? initialItems : await db.outbox.orderBy('seq').toArray()
+        const now = Date.now()
+        let attemptedAny = false
 
-        try {
-          await pushItemToSupabase(db, item)
-          // Delete from outbox only on confirmed success
-          await db.outbox.delete(item.seq)
-        } catch (err: unknown) {
-          const errMsg = (err as Error)?.message || String(err)
-          console.warn(`[sync] Failed to sync ${item.table} (attempt ${item.attempts + 1}):`, errMsg)
+        for (const item of items) {
+          if (!item.seq) continue
 
-          const newAttempts = item.attempts + 1
-          const isBlocked = newAttempts >= MAX_ATTEMPTS
-          const nextRetryAt = Date.now() + getBackoffMs(newAttempts)
+          // Preserve per-row ordering: if an earlier item for this row_key is
+          // blocked, backing off, or failed in this drain, skip later items.
+          if (blockedOrFailedRowKeys.has(item.row_key)) continue
 
-          await db.outbox.update(item.seq, {
-            attempts: newAttempts,
-            status: isBlocked ? 'blocked' : 'pending',
-            last_error: errMsg,
-            next_retry_at: nextRetryAt,
-          })
+          // Skip blocked items unless forced (e.g. Settings -> "Retry now")
+          if (item.status === 'blocked' && !force) {
+            blockedOrFailedRowKeys.add(item.row_key)
+            continue
+          }
+
+          // Skip items in exponential backoff window unless forced
+          if (item.next_retry_at && item.next_retry_at > now && !force) {
+            blockedOrFailedRowKeys.add(item.row_key)
+            continue
+          }
+
+          attemptedAny = true
+          try {
+            await pushItemToSupabase(db, item)
+            // Delete from outbox only on confirmed success
+            await db.outbox.delete(item.seq)
+          } catch (err: unknown) {
+            blockedOrFailedRowKeys.add(item.row_key)
+            const errMsg = (err as Error)?.message || String(err)
+            const permanent = isPermanentSyncError(err)
+            console.warn(
+              `[sync] Failed to sync ${item.table} (attempt ${item.attempts + 1}, permanent=${permanent}):`,
+              errMsg
+            )
+
+            const newAttempts = item.attempts + 1
+            const nextRetryAt = Date.now() + getBackoffMs(newAttempts)
+
+            await db.outbox.update(item.seq, {
+              attempts: newAttempts,
+              status: permanent ? 'blocked' : 'pending',
+              last_error: errMsg,
+              next_retry_at: nextRetryAt,
+            })
+          }
         }
+
+        if (!attemptedAny) break
+
+        // Re-check queue for newly enqueued ready items added mid-drain
+        const remaining = await db.outbox.orderBy('seq').toArray()
+        const checkNow = Date.now()
+        const hasMoreReady = remaining.some(
+          item =>
+            !!item.seq &&
+            !blockedOrFailedRowKeys.has(item.row_key) &&
+            (item.status !== 'blocked' || force) &&
+            (!item.next_retry_at || item.next_retry_at <= checkNow || force)
+        )
+        if (!hasMoreReady) break
       }
     } finally {
       drainPromise = null
@@ -280,46 +349,56 @@ export async function drainOutbox(db = activeDb, force = false): Promise<void> {
 const supa = supabase as any
 
 async function pushItemToSupabase(db: LifeOSDatabase, item: OutboxRow): Promise<void> {
-  if (item.table === 'notes') {
-    if (item.op === 'delete') {
+  if (item.op === 'delete') {
+    if (item.patch?.permanent === true) {
       const { error } = await supa
-        .from('notes')
-        .update({ deleted_at: new Date().toISOString() })
+        .from(item.table)
+        .delete()
         .eq('id', item.row_id)
       if (error) throw error
     } else {
-      // Use upsert_note RPC for server conflict copy resolution
-      const { data, error } = await supa.rpc('upsert_note', {
-        p_row: item.patch,
-        p_base: item.base_updated_at || null,
-      })
-      if (error) throw error
-
-      if (data?.conflict && data?.note) {
-        // Server generated a conflict copy! Insert into Dexie so user sees both
-        console.warn(`[sync] Note conflict detected. Saved conflict copy: "${data.note.title}"`)
-        await db.notes.put(data.note)
-        queryClient.invalidateQueries({ queryKey: ['notes'] })
-      } else if (data?.note) {
-        // Update local row with authoritative server data
-        await db.notes.put(data.note)
-      }
-    }
-  } else {
-    // Other tables: soft delete or last-write-wins upsert
-    if (item.op === 'delete') {
+      const deletedAt = (item.patch?.deleted_at as string) || new Date().toISOString()
       const { error } = await supa
         .from(item.table)
-        .update({ deleted_at: new Date().toISOString() })
+        .update({ deleted_at: deletedAt })
         .eq('id', item.row_id)
       if (error) throw error
-    } else {
-      const { error } = await supa
-        .from(item.table)
-        .upsert(item.patch, { onConflict: 'id' })
-      if (error) throw error
     }
+    return
   }
+
+  if (item.table === 'notes') {
+    // Use upsert_note RPC for server conflict copy resolution
+    const { data, error } = await supa.rpc('upsert_note', {
+      p_row: item.patch,
+      p_base: item.base_updated_at || null,
+    })
+    if (error) throw error
+
+    if (data?.conflict && data?.note) {
+      // Server generated a conflict copy! Insert into Dexie so user sees both
+      console.warn(`[sync] Note conflict detected. Saved conflict copy: "${data.note.title}"`)
+      await db.notes.put(data.note)
+      invalidateTableQueries('notes')
+    } else if (data?.note) {
+      // Update local row with authoritative server data
+      await db.notes.put(data.note)
+    }
+    return
+  }
+
+  if (item.table === 'user_settings') {
+    const { error } = await supa
+      .from('user_settings')
+      .upsert(item.patch, { onConflict: 'user_id' })
+    if (error) throw error
+    return
+  }
+
+  const { error } = await supa
+    .from(item.table)
+    .upsert(item.patch, { onConflict: 'id' })
+  if (error) throw error
 }
 
 // ── Delta Pull: Incremental Pull per Table ───────────────────────────────────
@@ -332,60 +411,76 @@ export async function pullTableDelta(
   table: string
 ): Promise<void> {
   try {
-    const syncState = await db.sync_state.get(table)
-    const cursor = syncState?.cursor
-
-    let query = supa
-      .from(table)
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: true })
-      .limit(500)
-
-    if (cursor) {
-      query = query.gt('updated_at', cursor)
-    }
-
-    const { data: rows, error } = await query
-    if (error) {
-      console.warn(`[sync] Failed delta pull for ${table}:`, error.message)
-      return
-    }
-
-    if (!rows || rows.length === 0) return
-
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const targetTable = (db as any)[table]
     if (!targetTable) return
 
-    for (const serverRow of rows) {
-      const rowKey = `${table}:${serverRow.id}`
+    const syncState = await db.sync_state.get(table)
+    let cursor = syncState?.cursor || ''
+    let appliedAny = false
 
-      // Merge rule: skip if there is a pending local outbox item for this row
-      if (inMemoryPendingRowKeys.has(rowKey)) {
-        continue
-      }
+    while (true) {
+      let query = supa
+        .from(table)
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: true })
+        .order('id', { ascending: true })
+        .limit(PULL_BATCH_SIZE)
 
-      if (serverRow.deleted_at) {
-        // Tombstone: soft delete propagated
-        await targetTable.delete(serverRow.id)
-      } else {
-        // Apply server row if server is equal or newer
-        const local = await targetTable.get(serverRow.id)
-        if (!local || !local.updated_at || new Date(serverRow.updated_at) >= new Date(local.updated_at)) {
-          await targetTable.put(serverRow)
+      if (cursor) {
+        const { ts: cursorTs, id: cursorId } = parseDeltaCursor(cursor)
+        if (cursorTs && cursorId) {
+          query = query.or(`updated_at.gt.${cursorTs},and(updated_at.eq.${cursorTs},id.gt.${cursorId})`)
+        } else if (cursorTs) {
+          query = query.gt('updated_at', cursorTs)
         }
       }
+
+      const { data: rows, error } = await query
+      if (error) {
+        console.warn(`[sync] Failed delta pull for ${table}:`, error.message)
+        break
+      }
+
+      if (!rows || rows.length === 0) break
+
+      for (const serverRow of rows) {
+        const pk = table === 'user_settings' ? serverRow.user_id : serverRow.id
+        const rowKey = `${table}:${pk}`
+
+        // Merge rule: skip if there is a pending local outbox item for this row
+        if (inMemoryPendingRowKeys.has(rowKey)) {
+          continue
+        }
+
+        if (serverRow.deleted_at) {
+          // Tombstone: soft delete propagated
+          await targetTable.delete(pk)
+        } else {
+          // Apply server row if server is equal or newer
+          const local = await targetTable.get(pk)
+          if (!local || !local.updated_at || new Date(serverRow.updated_at) >= new Date(local.updated_at)) {
+            await targetTable.put(serverRow)
+          }
+        }
+      }
+
+      appliedAny = true
+      const lastRow = rows[rows.length - 1]
+      cursor = formatDeltaCursor(lastRow.updated_at, lastRow.id)
+      await db.sync_state.put({
+        table,
+        cursor,
+        last_pull_at: new Date().toISOString(),
+      })
+
+      if (rows.length < PULL_BATCH_SIZE) break
     }
 
-    const lastRow = rows[rows.length - 1]
-    await db.sync_state.put({
-      table,
-      cursor: lastRow.updated_at,
-      last_pull_at: new Date().toISOString(),
-    })
-
-    queryClient.invalidateQueries({ queryKey: [table] })
+    if (appliedAny) {
+      invalidateTableQueries(table)
+    }
   } catch (err) {
     console.warn(`[sync] Delta pull error for ${table}:`, err)
   }
@@ -432,7 +527,8 @@ function setupRealtimeSync(db: LifeOSDatabase, userId: string): void {
         const row = payload.new || payload.old
         if (!row || !row.id) return
 
-        const rowKey = `${table}:${row.id}`
+        const pk = table === 'user_settings' ? row.user_id : row.id
+        const rowKey = `${table}:${pk}`
         // Skip if local outbox has pending writes for this row
         if (inMemoryPendingRowKeys.has(rowKey)) return
 
@@ -442,14 +538,14 @@ function setupRealtimeSync(db: LifeOSDatabase, userId: string): void {
 
         try {
           if (payload.eventType === 'DELETE' || row.deleted_at) {
-            await targetTable.delete(row.id)
+            await targetTable.delete(pk)
           } else {
-            const local = await targetTable.get(row.id)
+            const local = await targetTable.get(pk)
             if (!local || !local.updated_at || new Date(row.updated_at) >= new Date(local.updated_at)) {
               await targetTable.put(row)
             }
           }
-          queryClient.invalidateQueries({ queryKey: [table] })
+          invalidateTableQueries(table)
         } catch (err) {
           console.warn(`[sync] Realtime apply error on ${table}:`, err)
         }
@@ -458,6 +554,7 @@ function setupRealtimeSync(db: LifeOSDatabase, userId: string): void {
   }
 
   channel.subscribe((status) => {
+    isRealtimeConnected = status === 'SUBSCRIBED'
     if (status === 'SUBSCRIBED') {
       console.log('[sync] Realtime channels active for synced tables')
     }
@@ -483,6 +580,7 @@ export function startSyncEngine(db?: LifeOSDatabase, userId?: string): void {
 
   // Initial drain and delta pull
   void drainOutbox()
+  lastSafetyPullAt = Date.now()
   void pullAllDeltas()
 
   // Setup Realtime if user is known
@@ -490,17 +588,22 @@ export function startSyncEngine(db?: LifeOSDatabase, userId?: string): void {
     setupRealtimeSync(activeDb, activeUserId)
   }
 
-  // Periodic poll every 60s
+  // Periodic drain check + safety-net pull (5m when realtime is active, 60s otherwise)
   intervalId = setInterval(() => {
-    if (navigator.onLine) {
-      void drainOutbox()
+    if (!navigator.onLine) return
+    void drainOutbox()
+    const now = Date.now()
+    const pullInterval = isRealtimeConnected ? REALTIME_SAFETY_PULL_MS : FALLBACK_POLL_MS
+    if (now - lastSafetyPullAt >= pullInterval) {
+      lastSafetyPullAt = now
       void pullAllDeltas()
     }
-  }, 60_000)
+  }, FALLBACK_POLL_MS)
 
   onOnlineHandler = () => {
     useSyncStore.getState().setOnlineStatus(true)
     void drainOutbox()
+    lastSafetyPullAt = Date.now()
     void pullAllDeltas()
   }
 
@@ -510,9 +613,10 @@ export function startSyncEngine(db?: LifeOSDatabase, userId?: string): void {
 
   onFocusHandler = () => {
     if (navigator.onLine) {
-      queryClient.invalidateQueries({ queryKey: ['notes'] })
-      queryClient.invalidateQueries({ queryKey: ['inbox'] })
+      queryClient.invalidateQueries({ queryKey: QK.notesAll() })
+      queryClient.invalidateQueries({ queryKey: QK.inboxAll() })
       void drainOutbox()
+      lastSafetyPullAt = Date.now()
       void pullAllDeltas()
     }
   }
@@ -526,9 +630,10 @@ export function startSyncEngine(db?: LifeOSDatabase, userId?: string): void {
     CapacitorApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive) {
         useSyncStore.getState().setOnlineStatus(navigator.onLine)
-        queryClient.invalidateQueries({ queryKey: ['notes'] })
-        queryClient.invalidateQueries({ queryKey: ['inbox'] })
+        queryClient.invalidateQueries({ queryKey: QK.notesAll() })
+        queryClient.invalidateQueries({ queryKey: QK.inboxAll() })
         void drainOutbox()
+        lastSafetyPullAt = Date.now()
         void pullAllDeltas()
       }
     }).then(handle => {
@@ -544,6 +649,7 @@ export function stopSyncEngine(): void {
   if (onFocusHandler)   { window.removeEventListener('focus',    onFocusHandler);   onFocusHandler   = null }
   if (appStateHandle)   { appStateHandle.remove(); appStateHandle = null }
 
+  isRealtimeConnected = false
   if (realtimeChannel) {
     supabase.removeChannel(realtimeChannel)
     realtimeChannel = null
@@ -556,22 +662,8 @@ export async function processSyncQueue(): Promise<void> {
   await drainOutbox()
 }
 
-export function readQueue(): OfflineQueueItem[] {
-  // Returns legacy queue if any exists in localStorage
-  try {
-    return JSON.parse(localStorage.getItem(LEGACY_QUEUE_KEY) ?? '[]')
-  } catch {
-    return []
-  }
-}
-
 export async function drainOfflineQueue(force = false): Promise<void> {
   await drainOutbox(activeDb, force)
-}
-
-export function getQueuedItemsForTable(table: string): OfflineQueueItem[] {
-  // Reads from legacy queue for localFirst.ts compatibility
-  return readQueue().filter(i => i.table === table)
 }
 
 export function hasPendingSync(): boolean {

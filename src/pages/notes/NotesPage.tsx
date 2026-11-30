@@ -158,8 +158,11 @@ function DesktopNoteEditor({
     if (showConflict) return
     const content = applyTags(b, t)
     if (ttl !== note.title || content !== note.content) {
-      updateNote.mutate({ id: note.id, updates: { title: ttl, content } })
-      lastLoadedUpdatedAtRef.current = note.updated_at
+      updateNote.mutate({
+        id: note.id,
+        updates: { title: ttl, content },
+        baseUpdatedAt: lastLoadedUpdatedAtRef.current,
+      })
       setIsDirty(false)
     }
   }

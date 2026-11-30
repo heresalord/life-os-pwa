@@ -10,26 +10,36 @@ export interface SyncQueueItem {
   synced: boolean;
 }
 
-export type Task = Database['public']['Tables']['tasks']['Row']
-export type Transaction = Database['public']['Tables']['transactions']['Row']
-export type Goal = Database['public']['Tables']['goals']['Row']
-export type GoalEvent = Database['public']['Tables']['goal_events']['Row']
-export type HabitLog = Database['public']['Tables']['habit_logs']['Row']
-export type Milestone = Database['public']['Tables']['milestones']['Row']
-export type Book = Database['public']['Tables']['books']['Row']
-export type Quote = Database['public']['Tables']['quotes']['Row']
-export type ReadingGoal = Database['public']['Tables']['reading_goals']['Row']
-export type AgendaBlock = Database['public']['Tables']['agenda_blocks']['Row']
-export type InboxItem = Database['public']['Tables']['inbox_items']['Row']
-export type Note = Database['public']['Tables']['notes']['Row']
-export type DailyRecord = Database['public']['Tables']['daily_records']['Row']
+/**
+ * Sync v2 columns added by the 20261109_phase1_sync_v2 migration. The generated
+ * Supabase types in ../types/database.ts predate it, so every synced table's
+ * local row type is extended with them here (both optional: rows created before
+ * the migration or built locally may not carry them yet).
+ */
+export type SyncMeta = { updated_at?: string; deleted_at?: string | null }
+type Row<T extends keyof Database['public']['Tables']> =
+  Database['public']['Tables'][T]['Row'] & SyncMeta
+
+export type Task = Row<'tasks'>
+export type Transaction = Row<'transactions'>
+export type Goal = Row<'goals'>
+export type GoalEvent = Row<'goal_events'>
+export type HabitLog = Row<'habit_logs'>
+export type Milestone = Row<'milestones'>
+export type Book = Row<'books'>
+export type Quote = Row<'quotes'>
+export type ReadingGoal = Row<'reading_goals'>
+export type AgendaBlock = Row<'agenda_blocks'>
+export type InboxItem = Row<'inbox_items'>
+export type Note = Row<'notes'>
+export type DailyRecord = Row<'daily_records'>
 export type UserProfile = Database['public']['Tables']['user_profiles']['Row']
-export type UserSettings = Database['public']['Tables']['user_settings']['Row']
-export type Wallet = Database['public']['Tables']['wallets']['Row']
-export type Budget = Database['public']['Tables']['budgets']['Row']
-export type SavingsGoal = Database['public']['Tables']['savings_goals']['Row']
-export type Debt = Database['public']['Tables']['debts']['Row']
-export type Project = Database['public']['Tables']['projects']['Row']
+export type UserSettings = Row<'user_settings'>
+export type Wallet = Row<'wallets'>
+export type Budget = Row<'budgets'>
+export type SavingsGoal = Row<'savings_goals'>
+export type Debt = Row<'debts'>
+export type Project = Row<'projects'>
 
 export interface Notification {
   id: string

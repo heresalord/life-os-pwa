@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useAuth } from '../../hooks/useAuth'
-import { enqueueSync } from '../../db/syncQueue'
+import { enqueueOutboxItem } from '../../lib/sync'
 import { useDb } from '../../db/DbContext'
+import { queryClient } from '../../lib/queryClient'
+import { QK } from '../../lib/queryKeys'
 import { hapticLight } from '../../lib/haptics'
 
 const TYPES = ['thought', 'idea', 'worry', 'todo', 'other'] as const
@@ -24,6 +26,7 @@ export function QuickCaptureModal({ open, onOpenChange }: QuickCaptureModalProps
     if (!text.trim() || !user) return
     setSaving(true)
 
+    const now = new Date().toISOString()
     const item = {
       id: crypto.randomUUID(),
       user_id: user.id,
@@ -33,11 +36,15 @@ export function QuickCaptureModal({ open, onOpenChange }: QuickCaptureModalProps
       processed_at: null,
       processed_to: null,
       archived_at: null,
-      captured_at: new Date().toISOString(),
+      captured_at: now,
+      updated_at: now,
     }
 
-    await db.inbox_items.add(item as Parameters<typeof db.inbox_items.add>[0])
-    await enqueueSync('inbox_items', 'insert', item)
+    await db.transaction('rw', [db.inbox_items, db.outbox], async () => {
+      await db.inbox_items.add(item as Parameters<typeof db.inbox_items.add>[0])
+      await enqueueOutboxItem(db, 'inbox_items', 'insert', item.id, item, null)
+    })
+    queryClient.invalidateQueries({ queryKey: QK.inboxAll() })
     hapticLight()
 
     setText('')

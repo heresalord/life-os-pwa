@@ -8,6 +8,9 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
 import { useAppStore } from '../../store/useAppStore'
+import { useSyncStore } from '../../store/useSyncStore'
+import { useDb } from '../../db/DbContext'
+import { exportAllDataToJson } from '../../lib/exportUtils'
 import { useTranslation } from '../../i18n'
 import { useConversationsQuery } from '../../hooks/useConversationsQuery'
 import { WeeklyRecapModal } from '../../components/dashboard/WeeklyRecapModal'
@@ -33,7 +36,10 @@ const ALL_MODULES = [
 export function MorePage() {
   const navigate = useNavigate()
   const { profile, signOut } = useAuth()
+  const db = useDb()
   const { navItems } = useAppStore()
+  const { pendingCount, blockedCount } = useSyncStore()
+  const unsyncedCount = pendingCount + blockedCount
   const { t } = useTranslation()
   const [recapOpen, setRecapOpen] = useState(false)
   const { totalUnreadCount } = useConversationsQuery()
@@ -212,9 +218,19 @@ export function MorePage() {
       <ConfirmDialog
         open={signOutOpen}
         onOpenChange={setSignOutOpen}
-        title="Sign out?"
-        description="You'll be signed out of your account. Your data is safely synced."
-        confirmLabel="Sign Out"
+        title={unsyncedCount > 0 ? 'Unsynced changes on this device' : 'Sign out?'}
+        description={
+          unsyncedCount > 0
+            ? `You have ${unsyncedCount} unsynced change(s) (${pendingCount} pending, ${blockedCount} blocked) that have not been saved to the cloud yet. Export a backup first so you don't lose them.`
+            : "You'll be signed out of your account. Your data is safely synced."
+        }
+        confirmLabel={unsyncedCount > 0 ? 'Sign Out Anyway' : 'Sign Out'}
+        variant={unsyncedCount > 0 ? 'danger' : 'default'}
+        secondaryAction={
+          unsyncedCount > 0
+            ? { label: 'Export Backup First', onClick: () => void exportAllDataToJson(db) }
+            : undefined
+        }
         onConfirm={signOut}
       />
     </div>

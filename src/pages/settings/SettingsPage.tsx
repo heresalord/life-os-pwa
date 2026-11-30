@@ -87,7 +87,6 @@ const Toggle = ({
 }
 
 const supabaseAny = supabase as any
-type AnyRow = Record<string, unknown>
 
 const PUSH_ERROR_MESSAGES: Record<string, string> = {
   no_vapid_key: 'Push notifications are not configured for this app.',
@@ -95,120 +94,6 @@ const PUSH_ERROR_MESSAGES: Record<string, string> = {
   permission_denied: 'Notification permission was denied. Enable it in your browser settings.',
   sw_failed: 'Failed to register the service worker. Try refreshing.',
   unknown: 'Something went wrong enabling notifications.',
-}
-
-const TABLES = [
-  'daily_records',
-  'tasks',
-  'transactions',
-  'goals',
-  'goal_events',
-  'books',
-  'quotes',
-  'agenda_blocks',
-  'inbox_items',
-  'notes',
-]
-
-function transformPayload(raw: any, userId: string): Record<string, AnyRow[]> {
-  const isNewFormat = raw.schema_version === 1 && raw.data
-  const source = isNewFormat ? raw.data : raw
-  const now = new Date().toISOString()
-  const mapUser = (rows: AnyRow[]) => rows.map(r => ({ ...r, user_id: userId }))
-  return {
-    tasks: (source.tasks ?? []).map((r: AnyRow) => ({
-      id: r.id,
-      user_id: userId,
-      date: r.date,
-      title: r.title,
-      completed: r.completed ?? false,
-      skipped: r.skipped ?? false,
-      priority: r.priority ?? null,
-      completed_at: r.completed_at ?? null,
-      skipped_at: r.skipped_at ?? null,
-      carried_from: r.carried_from ?? null,
-      from_inbox_id: r.from_inbox_id ?? null,
-      created_at: r.created_at ?? now,
-    })),
-    notes: (source.notes ?? []).map((r: AnyRow) => ({
-      id: r.id,
-      user_id: userId,
-      date: r.date,
-      title: r.title ?? 'Note',
-      content: r.content ?? '',
-      template:
-        r.template === 'free' || r.template === 'freewrite'
-          ? null
-          : r.template === 'morning'
-            ? 'morning'
-            : r.template === 'night'
-              ? 'night'
-              : null,
-      created_at: r.created_at ?? now,
-      updated_at: r.updated_at ?? now,
-    })),
-    agenda_blocks: (source.agenda_blocks ?? []).map((r: AnyRow) => ({
-      id: r.id,
-      user_id: userId,
-      date: r.date,
-      start_time: r.start_time,
-      end_time: r.end_time,
-      description: (r.description ?? r.title ?? 'Block') as string,
-      created_at: r.created_at ?? now,
-    })),
-    goals: (source.goals ?? []).map((r: AnyRow) => ({
-      id: r.id,
-      user_id: userId,
-      name: r.name,
-      goal_type: (r.goal_type as string) ?? 'general',
-      measurement_type: (r.measurement_type as string) ?? 'count',
-      target: r.target ?? null,
-      currency: r.currency ?? null,
-      start_date: r.start_date ?? null,
-      end_date: r.end_date ?? null,
-      state: (r.state as string) ?? 'active',
-      is_completed: r.is_completed ?? false,
-      sub_goals: r.sub_goals ?? [],
-      created_at: r.created_at ?? now,
-      updated_at: r.updated_at ?? now,
-    })),
-    daily_records: (source.daily_records ?? []).map((r: AnyRow) => ({
-      id: r.id,
-      user_id: userId,
-      date: r.date,
-      mood: r.mood ?? null,
-      intent: r.intent ?? null,
-      reflections: r.reflections ?? {},
-      energy_am: r.energy_am ?? null,
-      energy_pm: r.energy_pm ?? null,
-      gratitude: r.gratitude ?? [],
-      win_of_day: r.win_of_day ?? null,
-      went_well: r.went_well ?? null,
-      do_differently: r.do_differently ?? null,
-      tomorrow_focus: r.tomorrow_focus ?? null,
-      morning_complete: r.morning_complete ?? false,
-      evening_complete: r.evening_complete ?? false,
-      day_score: r.day_score ?? 0,
-      journal: r.journal ?? null,
-      created_at: r.created_at ?? r.updated_at ?? now,
-      updated_at: r.updated_at ?? now,
-    })),
-    transactions: mapUser(source.transactions ?? []),
-    goal_events: mapUser(source.goal_events ?? []),
-    books: mapUser(source.books ?? []),
-    quotes: mapUser(source.quotes ?? []),
-    inbox_items: (source.inbox_items ?? []).map((r: AnyRow) => ({
-      id: r.id,
-      user_id: userId,
-      text: r.text,
-      type: r.type ?? 'thought',
-      processed: r.processed ?? false,
-      processed_at: r.processed_at ?? null,
-      processed_to: r.processed_to ?? null,
-      archived_at: r.archived_at ?? null,
-      captured_at: r.captured_at ?? now,
-    })),
-  }
 }
 
 // ── Category Editor ─────────────────────────────────────────────────────────
@@ -626,29 +511,14 @@ export function SettingsPage() {
       if (!knownKeys.some(k => k in parsed))
         throw new Error("Doesn't look like a valid Kairo backup file.")
 
-      // 1. Restore locally into Dexie first (instant local availability)
-      await importAllDataFromJson(db, parsed, user.id)
-
-      const transformed = transformPayload(parsed, user.id)
-      let totalImported = 0
-      const warnings: string[] = []
-      for (const table of TABLES) {
-        const rows = transformed[table] ?? []
-        if (!rows.length) continue
-        for (let i = 0; i < rows.length; i += 200) {
-          const { error } = await supabaseAny
-            .from(table)
-            .upsert(rows.slice(i, i + 200), { onConflict: 'id', ignoreDuplicates: true })
-          if (error) warnings.push(`${table}: ${error.message}`)
-          else totalImported += rows.slice(i, i + 200).length
-        }
-      }
+      // Restore locally into Dexie and enqueue outbox upserts for cloud sync
+      const { totalImported } = await importAllDataFromJson(db, parsed, user.id)
       haptic('success')
       setImportResult({
         ok: true,
-        message: warnings.length
-          ? `Imported ${totalImported} records. Warnings: ${warnings.join('; ')}`
-          : `Imported ${totalImported} records. Reload to see your data.`,
+        message: navigator.onLine
+          ? `Imported ${totalImported} records and queued for cloud sync. Reload to see your data.`
+          : `Imported ${totalImported} records locally. They will sync to the cloud when you reconnect.`,
       })
     } catch (err) {
       haptic('error')
@@ -1703,20 +1573,38 @@ export function SettingsPage() {
       <ConfirmDialog
         open={showSignOutConfirm}
         onOpenChange={setShowSignOutConfirm}
-        title="Sign out?"
-        description="Any local changes that haven't synced yet will be lost."
-        confirmLabel="Sign out"
+        title={pendingCount + blockedCount > 0 ? 'Unsynced changes on this device' : 'Sign out?'}
+        description={
+          pendingCount + blockedCount > 0
+            ? `You have ${pendingCount + blockedCount} unsynced change(s) (${pendingCount} pending, ${blockedCount} blocked) that will be permanently lost if you sign out now. Export a backup first.`
+            : 'All local changes are synced. You can sign back in anytime.'
+        }
+        confirmLabel={pendingCount + blockedCount > 0 ? 'Sign out & discard' : 'Sign out'}
         variant="danger"
+        secondaryAction={
+          pendingCount + blockedCount > 0
+            ? { label: 'Export Backup First', onClick: () => void exportAllDataToJson(db) }
+            : undefined
+        }
         onConfirm={handleSignOut}
       />
 
       <ConfirmDialog
         open={showClearCacheConfirm}
         onOpenChange={setShowClearCacheConfirm}
-        title="Clear local cache?"
-        description="This deletes all offline data stored on this device. Everything re-downloads from the cloud on next load — nothing synced is lost, but this device will need a connection to work again."
-        confirmLabel="Clear cache"
+        title={pendingCount + blockedCount > 0 ? 'Unsynced changes will be lost' : 'Clear local cache?'}
+        description={
+          pendingCount + blockedCount > 0
+            ? `Warning: ${pendingCount + blockedCount} unsynced change(s) (${pendingCount} pending, ${blockedCount} blocked) have not reached the cloud yet and will be permanently erased. Export a backup first.`
+            : 'This deletes all offline data stored on this device. Everything re-downloads from the cloud on next load — nothing synced is lost, but this device will need a connection to work again.'
+        }
+        confirmLabel={pendingCount + blockedCount > 0 ? 'Clear & discard' : 'Clear cache'}
         variant="danger"
+        secondaryAction={
+          pendingCount + blockedCount > 0
+            ? { label: 'Export Backup First', onClick: () => void exportAllDataToJson(db) }
+            : undefined
+        }
         onConfirm={handleClearCache}
       />
 

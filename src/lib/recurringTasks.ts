@@ -1,18 +1,22 @@
-import type { LifeOSDatabase } from '../db'
-import { enqueueSync } from '../db/syncQueue'
-import { supabase as supa } from './supabase'
-import type { RecurringTask } from '../db'
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const sbAny = supa as any
+import type { LifeOSDatabase, RecurringTask } from '../db'
+import { enqueueOutboxItem } from './sync'
+import { deterministicRecurringTaskId } from './syncHelpers'
 
-const SEEDED_KEY = 'lifeos-recurring-seeded'
+export { deterministicRecurringTaskId }
+
+const SEEDED_PREFIX = 'lifeos-recurring-seeded:'
 
 /**
  * Returns the ordinal occurrence of a given weekday in a month.
  * e.g. getNthWeekdayOfMonth(2026, 6, 1, 1) = first Monday of June 2026
  * Negative ordinal (-1) = last occurrence.
  */
-function getNthWeekdayOfMonth(year: number, month: number, weekday: number, ordinal: number): number | null {
+function getNthWeekdayOfMonth(
+  year: number,
+  month: number,
+  weekday: number,
+  ordinal: number
+): number | null {
   if (ordinal > 0) {
     let count = 0
     for (let day = 1; day <= 31; day++) {
@@ -39,11 +43,11 @@ function getLastDayOfMonth(year: number, month: number): number {
 }
 
 export function shouldRunOn(template: RecurringTask, dateStr: string): boolean {
-  const d     = new Date(dateStr + 'T00:00:00')
-  const dow   = d.getDay()   // 0=Sun…6=Sat
-  const dom   = d.getDate()  // 1-31
+  const d = new Date(dateStr + 'T00:00:00')
+  const dow = d.getDay() // 0=Sun…6=Sat
+  const dom = d.getDate() // 1-31
   const month = d.getMonth() // 0-11
-  const year  = d.getFullYear()
+  const year = d.getFullYear()
 
   switch (template.repeat) {
     case 'daily':
@@ -59,7 +63,9 @@ export function shouldRunOn(template: RecurringTask, dateStr: string): boolean {
       // Support legacy single day_of_week and new multi-day `days` array
       const days = template.days?.length
         ? template.days
-        : template.day_of_week !== undefined ? [template.day_of_week] : []
+        : template.day_of_week !== undefined
+          ? [template.day_of_week]
+          : []
       return days.includes(dow)
     }
 
@@ -80,28 +86,63 @@ export function shouldRunOn(template: RecurringTask, dateStr: string): boolean {
   }
 }
 
-export async function seedRecurringTasks(db: LifeOSDatabase, userId: string, date: string) {
-  // Only seed once per day per user per session
-  const key = `${SEEDED_KEY}-${userId}-${date}`
-  if (sessionStorage.getItem(key)) return
-  sessionStorage.setItem(key, '1')
+function readSeededIds(userId: string, date: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(`${SEEDED_PREFIX}${userId}:${date}`)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? new Set(parsed) : new Set()
+  } catch {
+    return new Set()
+  }
+}
 
+function writeSeededIds(userId: string, date: string, ids: Set<string>): void {
+  try {
+    // Prune older recurring-seeded keys for other dates to keep localStorage tidy
+    const keepKey = `${SEEDED_PREFIX}${userId}:${date}`
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(`${SEEDED_PREFIX}${userId}:`) && k !== keepKey) {
+        localStorage.removeItem(k)
+      }
+    }
+    localStorage.setItem(keepKey, JSON.stringify(Array.from(ids)))
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function seedRecurringTasks(db: LifeOSDatabase, userId: string, date: string) {
   const templates = await db.recurring_tasks
-    .where('user_id').equals(userId)
-    .filter(t => t.active)
+    .where('user_id')
+    .equals(userId)
+    .filter(t => t.active && !(t as { deleted_at?: string | null }).deleted_at)
     .toArray()
 
   if (!templates.length) return
 
+  const seededIds = readSeededIds(userId, date)
   const todayTasks = await db.tasks.where('date').equals(date).toArray()
+  const existingIds = new Set(todayTasks.map(t => t.id))
   const existingTitles = new Set(todayTasks.map(t => t.title.toLowerCase()))
+
+  let changed = false
 
   for (const template of templates) {
     if (!shouldRunOn(template, date)) continue
-    if (existingTitles.has(template.title.toLowerCase())) continue
+    if (seededIds.has(template.id)) continue
 
+    const deterministicId = await deterministicRecurringTaskId(template.id, date)
+    if (existingIds.has(deterministicId) || existingTitles.has(template.title.toLowerCase())) {
+      seededIds.add(template.id)
+      changed = true
+      continue
+    }
+
+    const now = new Date().toISOString()
     const task = {
-      id: crypto.randomUUID(),
+      id: deterministicId,
       user_id: userId,
       date,
       title: template.title,
@@ -120,15 +161,29 @@ export async function seedRecurringTasks(db: LifeOSDatabase, userId: string, dat
       project_id: null,
       time_block_start: null,
       time_block_end: null,
-      created_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     }
 
-    await db.tasks.add(task as Parameters<LifeOSDatabase['tasks']['add']>[0])
-    if (navigator.onLine) {
-      const { error } = await sbAny.from('tasks').insert([task])
-      if (error) await enqueueSync('tasks', 'insert', task)
-    } else {
-      await enqueueSync('tasks', 'insert', task)
-    }
+    await db.transaction('rw', [db.tasks, db.outbox], async () => {
+      await db.tasks.put(task as unknown as Parameters<LifeOSDatabase['tasks']['put']>[0])
+      await enqueueOutboxItem(
+        db,
+        'tasks',
+        'insert',
+        deterministicId,
+        task as unknown as Record<string, unknown>,
+        null
+      )
+    })
+
+    seededIds.add(template.id)
+    existingIds.add(deterministicId)
+    existingTitles.add(template.title.toLowerCase())
+    changed = true
+  }
+
+  if (changed) {
+    writeSeededIds(userId, date, seededIds)
   }
 }

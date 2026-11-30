@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useDb } from '../db/DbContext'
-import { enqueueSync } from '../db/syncQueue'
+import { enqueueOutboxItem } from '../lib/sync'
 import { useAuth } from './useAuth'
 import { syncDayScore } from '../lib/scoreUtils'
 import { QK } from '../lib/queryKeys'
@@ -8,10 +8,6 @@ import { hapticMedium, hapticSuccess } from '../lib/haptics'
 
 type Task = { id: string; [key: string]: unknown }
 type KanbanStatus = 'backlog' | 'todo' | 'in_progress' | 'done'
-
-async function writeTask(op: 'insert' | 'update' | 'delete', payload: Record<string, unknown>) {
-  await enqueueSync('tasks', op, payload)
-}
 
 export interface AddTaskPayload {
   title: string
@@ -32,12 +28,13 @@ export function useTaskMutations(date: string) {
   const { user } = useAuth()
   const qc = useQueryClient()
 
-  const queryKey  = QK.tasks(date, user?.id ?? '')
+  const queryKey = QK.tasks(date, user?.id ?? '')
   const invalidate = () => qc.invalidateQueries({ queryKey: QK.tasksAll() })
 
   const addTask = useMutation({
     mutationFn: async (payload: AddTaskPayload) => {
       if (!user) return
+      const now = new Date().toISOString()
       const task = {
         id: crypto.randomUUID(),
         user_id: user.id,
@@ -58,10 +55,13 @@ export function useTaskMutations(date: string) {
         project_id: payload.project_id ?? null,
         time_block_start: payload.time_block_start ?? null,
         time_block_end: payload.time_block_end ?? null,
-        created_at: new Date().toISOString(),
+        created_at: now,
+        updated_at: now,
       }
-      await db.tasks.add(task as Parameters<typeof db.tasks.add>[0])
-      await writeTask('insert', task)
+      await db.transaction('rw', [db.tasks, db.outbox], async () => {
+        await db.tasks.add(task as Parameters<typeof db.tasks.add>[0])
+        await enqueueOutboxItem(db, 'tasks', 'insert', task.id, task, null)
+      })
       await syncDayScore(db, user.id, task.date)
       void hapticMedium()
       return task
@@ -102,12 +102,27 @@ export function useTaskMutations(date: string) {
 
   const updateTask = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
-      await db.tasks.update(id, updates as Partial<Parameters<typeof db.tasks.put>[0]>)
-      const updated = await db.tasks.get(id)
-      if (updated && user) {
-        await writeTask('update', updated as Record<string, unknown>)
-        await syncDayScore(db, user.id, updated.date)
-        // Fire stronger haptic when the task is being completed
+      let taskDate: string | null = null
+      await db.transaction('rw', [db.tasks, db.outbox], async () => {
+        const existing = await db.tasks.get(id)
+        const baseUpdatedAt = existing?.updated_at || null
+        const withTs = { ...updates, updated_at: new Date().toISOString() }
+        await db.tasks.update(id, withTs as Partial<Parameters<typeof db.tasks.put>[0]>)
+        const updated = await db.tasks.get(id)
+        if (updated) {
+          taskDate = updated.date
+          await enqueueOutboxItem(
+            db,
+            'tasks',
+            'update',
+            id,
+            updated as unknown as Record<string, unknown>,
+            baseUpdatedAt
+          )
+        }
+      })
+      if (taskDate && user) {
+        await syncDayScore(db, user.id, taskDate)
         if (updates.completed === true) void hapticSuccess()
         else void hapticMedium()
       }
@@ -117,7 +132,7 @@ export function useTaskMutations(date: string) {
       const previous = qc.getQueryData<Task[]>(queryKey)
       qc.setQueriesData<Task[]>(
         { queryKey: QK.tasksAll() },
-        old => (old ?? []).map(t => t.id === id ? { ...t, ...updates } : t)
+        old => (old ?? []).map(t => (t.id === id ? { ...t, ...updates } : t))
       )
       return { previous }
     },
@@ -129,12 +144,17 @@ export function useTaskMutations(date: string) {
 
   const deleteTask = useMutation({
     mutationFn: async (id: string) => {
-      const task = await db.tasks.get(id)
-      await db.tasks.delete(id)
-      await writeTask('delete', { id })
+      const now = new Date().toISOString()
+      let taskDate: string | null = null
+      await db.transaction('rw', [db.tasks, db.outbox], async () => {
+        const task = await db.tasks.get(id)
+        taskDate = task?.date ?? null
+        await db.tasks.delete(id)
+        await enqueueOutboxItem(db, 'tasks', 'delete', id, { id, deleted_at: now, updated_at: now })
+      })
       void hapticMedium()
-      if (task && user) {
-        await syncDayScore(db, user.id, task.date)
+      if (taskDate && user) {
+        await syncDayScore(db, user.id, taskDate)
       }
     },
     onMutate: async (id) => {

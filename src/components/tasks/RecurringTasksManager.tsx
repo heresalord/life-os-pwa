@@ -5,6 +5,7 @@ import { useDb } from '../../db/DbContext'
 import type { RecurringTask } from '../../db'
 import { useAuth } from '../../hooks/useAuth'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { enqueueOutboxItem } from '../../lib/sync'
 import clsx from 'clsx'
 
 type RepeatType = RecurringTask['repeat']
@@ -69,8 +70,11 @@ export function RecurringTasksManager() {
 
   const { data: templates = [] } = useQuery({
     queryKey: ['recurring_tasks', user?.id],
-    enabled:  !!user,
-    queryFn:  () => db.recurring_tasks.where('user_id').equals(user!.id).toArray(),
+    enabled: !!user,
+    queryFn: async () => {
+      const all = await db.recurring_tasks.where('user_id').equals(user!.id).toArray()
+      return all.filter(t => !(t as { deleted_at?: string | null }).deleted_at)
+    },
   })
 
   const resetForm = () => {
@@ -86,20 +90,32 @@ export function RecurringTasksManager() {
   const add = useMutation({
     mutationFn: async () => {
       if (!user || !title.trim()) return
-      const t: RecurringTask = {
-        id:        crypto.randomUUID(),
-        user_id:   user.id,
-        title:     title.trim(),
+      const now = new Date().toISOString()
+      const t: RecurringTask & { updated_at?: string } = {
+        id: crypto.randomUUID(),
+        user_id: user.id,
+        title: title.trim(),
         priority,
         repeat,
-        days:            repeat === 'weekly'          ? weeklyDays            : undefined,
-        day_of_month:    repeat === 'monthly'         ? dayOfMonth            : undefined,
-        ordinal:         repeat === 'monthly_ordinal' ? ordinal               : undefined,
-        weekday:         repeat === 'monthly_ordinal' ? weekday               : undefined,
-        active:    true,
-        created_at: new Date().toISOString(),
+        days: repeat === 'weekly' ? weeklyDays : undefined,
+        day_of_month: repeat === 'monthly' ? dayOfMonth : undefined,
+        ordinal: repeat === 'monthly_ordinal' ? ordinal : undefined,
+        weekday: repeat === 'monthly_ordinal' ? weekday : undefined,
+        active: true,
+        created_at: now,
+        updated_at: now,
       }
-      await db.recurring_tasks.add(t)
+      await db.transaction('rw', [db.recurring_tasks, db.outbox], async () => {
+        await db.recurring_tasks.add(t)
+        await enqueueOutboxItem(
+          db,
+          'recurring_tasks',
+          'insert',
+          t.id,
+          t as unknown as Record<string, unknown>,
+          null
+        )
+      })
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['recurring_tasks', user?.id] })
@@ -109,14 +125,42 @@ export function RecurringTasksManager() {
   })
 
   const remove = useMutation({
-    mutationFn: (id: string) => db.recurring_tasks.delete(id),
-    onSuccess:  () => qc.invalidateQueries({ queryKey: ['recurring_tasks', user?.id] }),
+    mutationFn: async (id: string) => {
+      const now = new Date().toISOString()
+      await db.transaction('rw', [db.recurring_tasks, db.outbox], async () => {
+        await db.recurring_tasks.delete(id)
+        await enqueueOutboxItem(db, 'recurring_tasks', 'delete', id, {
+          id,
+          deleted_at: now,
+          updated_at: now,
+        })
+      })
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['recurring_tasks', user?.id] }),
   })
 
   const toggle = useMutation({
-    mutationFn: ({ id, active }: { id: string; active: boolean }) =>
-      db.recurring_tasks.update(id, { active }),
-    onSuccess:  () => qc.invalidateQueries({ queryKey: ['recurring_tasks', user?.id] }),
+    mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
+      const now = new Date().toISOString()
+      await db.transaction('rw', [db.recurring_tasks, db.outbox], async () => {
+        const existing = (await db.recurring_tasks.get(id)) as
+          | (RecurringTask & { updated_at?: string })
+          | undefined
+        await db.recurring_tasks.update(id, { active, updated_at: now } as Partial<RecurringTask>)
+        const updated = await db.recurring_tasks.get(id)
+        if (updated) {
+          await enqueueOutboxItem(
+            db,
+            'recurring_tasks',
+            'update',
+            id,
+            updated as unknown as Record<string, unknown>,
+            existing?.updated_at || null
+          )
+        }
+      })
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['recurring_tasks', user?.id] }),
   })
 
   const toggleDay = (d: number) =>

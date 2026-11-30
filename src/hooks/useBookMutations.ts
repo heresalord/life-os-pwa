@@ -1,16 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useDb } from '../db/DbContext'
-import { enqueueSync } from '../db/syncQueue'
+import { enqueueOutboxItem } from '../lib/sync'
 import { useAuth } from './useAuth'
-
 import { QK } from '../lib/queryKeys'
 
 type AnyItem = { id: string; [key: string]: unknown }
 type BookStatus = 'reading' | 'to-read' | 'finished' | 'abandoned'
-
-async function writeBook(op: 'insert' | 'update' | 'delete', payload: Record<string, unknown>) {
-  await enqueueSync('books', op, payload)
-}
 
 export function useBookMutations() {
   const db = useDb()
@@ -21,18 +16,20 @@ export function useBookMutations() {
 
   const addBook = useMutation({
     mutationFn: async (payload: {
-      title: string;
-      author?: string;
-      total_pages?: number;
-      status: BookStatus;
-      cover_url?: string;
-      genre?: string;
-      isbn?: string;
-      language?: string;
-      source?: 'physical' | 'ebook' | 'audiobook' | 'library';
-      shelves?: string[];
+      title: string
+      author?: string
+      total_pages?: number
+      status: BookStatus
+      cover_url?: string
+      genre?: string
+      isbn?: string
+      language?: string
+      source?: 'physical' | 'ebook' | 'audiobook' | 'library'
+      shelves?: string[]
     }) => {
       if (!user) return
+      const now = new Date().toISOString()
+      const todayStr = now.split('T')[0]
       const book = {
         id: crypto.randomUUID(),
         user_id: user.id,
@@ -45,21 +42,24 @@ export function useBookMutations() {
         rating: null as number | null,
         reflection: null,
         abandon_reason: null,
-        started_at: payload.status === 'reading'  ? new Date().toISOString().split('T')[0] : null,
-        finished_at: payload.status === 'finished' ? new Date().toISOString().split('T')[0] : null,
+        started_at: payload.status === 'reading' ? todayStr : null,
+        finished_at: payload.status === 'finished' ? todayStr : null,
         tags: [],
         genre: payload.genre || null,
         isbn: payload.isbn || null,
         language: payload.language || null,
         source: payload.source || null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         reading_sessions: [] as any[],
         shelves: payload.shelves || [],
-        added_at: new Date().toISOString().split('T')[0],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        added_at: todayStr,
+        created_at: now,
+        updated_at: now,
       }
-      await db.books.add(book as Parameters<typeof db.books.add>[0])
-      await writeBook('insert', book)
+      await db.transaction('rw', [db.books, db.outbox], async () => {
+        await db.books.add(book as Parameters<typeof db.books.add>[0])
+        await enqueueOutboxItem(db, 'books', 'insert', book.id, book, null)
+      })
       return book
     },
     onMutate: async (payload) => {
@@ -81,10 +81,13 @@ export function useBookMutations() {
         isbn: payload.isbn || null,
         language: payload.language || null,
         source: payload.source || null,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         reading_sessions: [] as any[],
         shelves: payload.shelves || [],
-        started_at: payload.status === 'reading'  ? new Date().toISOString().split('T')[0] : null,
-        finished_at: payload.status === 'finished' ? new Date().toISOString().split('T')[0] : null,
+        started_at:
+          payload.status === 'reading' ? new Date().toISOString().split('T')[0] : null,
+        finished_at:
+          payload.status === 'finished' ? new Date().toISOString().split('T')[0] : null,
         tags: [],
         added_at: new Date().toISOString().split('T')[0],
         created_at: new Date().toISOString(),
@@ -101,50 +104,82 @@ export function useBookMutations() {
 
   const updateBook = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
-      const previousBook = await db.books.get(id)
-      const withTs = { ...updates, updated_at: new Date().toISOString() }
-      await db.books.update(id, withTs)
-      const updated = await db.books.get(id)
-      if (updated) await writeBook('update', updated as Record<string, unknown>)
+      const now = new Date().toISOString()
+      let addedGoalEvent = false
 
-      // Connect to Goals module Target tracker:
-      // If book status transitions to finished, search active goals for books
-      if (previousBook && previousBook.status !== 'finished' && updates.status === 'finished' && user) {
-        const activeGoals = await db.goals
-          .where('state').equals('active')
-          .and(g => g.tracker_type === 'target' && (g.name.toLowerCase().includes('book') || g.name.toLowerCase().includes('read')))
-          .toArray()
+      await db.transaction('rw', [db.books, db.goals, db.goal_events, db.outbox], async () => {
+        const previousBook = await db.books.get(id)
+        const withTs = { ...updates, updated_at: now }
+        await db.books.update(id, withTs)
+        const updated = await db.books.get(id)
+        if (updated) {
+          await enqueueOutboxItem(
+            db,
+            'books',
+            'update',
+            id,
+            updated as unknown as Record<string, unknown>,
+            previousBook?.updated_at || null
+          )
+        }
 
-        if (activeGoals.length > 0) {
-          const nowStr = new Date().toISOString().split('T')[0]
-          for (const g of activeGoals) {
-            const event = {
-              id: crypto.randomUUID(),
-              user_id: user.id,
-              goal_id: g.id,
-              sub_goal_id: null,
-              date: nowStr,
-              value: 1,
-              event_type: 'add',
-              note: `Finished reading: ${updated?.title || 'a book'}`,
-              new_state: null,
-              old_target: null,
-              new_target: null,
-              created_at: new Date().toISOString()
+        // If book status transitions to finished, log progress on active reading goals
+        if (
+          previousBook &&
+          previousBook.status !== 'finished' &&
+          updates.status === 'finished' &&
+          user
+        ) {
+          const activeGoals = await db.goals
+            .where('state')
+            .equals('active')
+            .and(
+              g =>
+                !g.deleted_at &&
+                g.tracker_type === 'target' &&
+                (g.name.toLowerCase().includes('book') || g.name.toLowerCase().includes('read'))
+            )
+            .toArray()
+
+          if (activeGoals.length > 0) {
+            const nowStr = now.split('T')[0]
+            for (const g of activeGoals) {
+              const event = {
+                id: crypto.randomUUID(),
+                user_id: user.id,
+                goal_id: g.id,
+                sub_goal_id: null,
+                date: nowStr,
+                value: 1,
+                event_type: 'add',
+                note: `Finished reading: ${updated?.title || 'a book'}`,
+                new_state: null,
+                old_target: null,
+                new_target: null,
+                created_at: now,
+                updated_at: now,
+              }
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              await db.goal_events.add(event as any)
+              await enqueueOutboxItem(db, 'goal_events', 'insert', event.id, event, null)
+              addedGoalEvent = true
             }
-            await db.goal_events.add(event as any)
-            await enqueueSync('goal_events', 'insert', event)
-            qc.invalidateQueries({ queryKey: QK.goalEventsAll() })
-            qc.invalidateQueries({ queryKey: QK.goalsAll() })
           }
         }
+      })
+
+      if (addedGoalEvent) {
+        qc.invalidateQueries({ queryKey: QK.goalEventsAll() })
+        qc.invalidateQueries({ queryKey: QK.goalsAll() })
       }
     },
     onMutate: async ({ id, updates }) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
       qc.setQueryData<AnyItem[]>(queryKey, old =>
-        (old ?? []).map(b => b.id === id ? { ...b, ...updates, updated_at: new Date().toISOString() } : b)
+        (old ?? []).map(b =>
+          b.id === id ? { ...b, ...updates, updated_at: new Date().toISOString() } : b
+        )
       )
       return { previous }
     },
@@ -161,8 +196,15 @@ export function useBookMutations() {
 
   const deleteBook = useMutation({
     mutationFn: async (id: string) => {
-      await db.books.delete(id)
-      await writeBook('delete', { id })
+      const now = new Date().toISOString()
+      await db.transaction('rw', [db.books, db.outbox], async () => {
+        await db.books.delete(id)
+        await enqueueOutboxItem(db, 'books', 'delete', id, {
+          id,
+          deleted_at: now,
+          updated_at: now,
+        })
+      })
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey })

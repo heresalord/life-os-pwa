@@ -1,10 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { supabase } from '../lib/supabase'
 import { useDb } from '../db/DbContext'
-import { enqueueSync } from '../db/syncQueue'
 import { useAuth } from './useAuth'
-import { bgSync } from '../lib/localFirst'
-import { queryClient } from '../lib/queryClient'
+import { enqueueOutboxItem } from '../lib/sync'
 import { QK } from '../lib/queryKeys'
 import { calculateDayScore } from '../lib/scoreUtils'
 
@@ -18,43 +15,32 @@ export function useDailyRecord(date: string) {
     enabled: !!user,
     staleTime: 30_000,
     queryFn: async () => {
-      const local = (await db.daily_records.where('date').equals(date).first()) ?? null
-
-      if (navigator.onLine) {
-        bgSync(`daily_record-${date}-${user!.id}`, async () => {
-          const { data, error } = await supabase
-            .from('daily_records').select('*')
-            .eq('user_id', user!.id).eq('date', date)
-            .maybeSingle()
-          if (error) throw error
-          if (data) {
-            const localNow = await db.daily_records.where('date').equals(date).first()
-            if (localNow?.updated_at && data.updated_at) {
-              if (new Date(localNow.updated_at).getTime() > new Date(data.updated_at).getTime()) {
-                // Local write is newer than server response — do not overwrite
-                return
-              }
-            }
-            await db.daily_records.put(data as Parameters<typeof db.daily_records.put>[0])
-            queryClient.setQueryData(QK.dailyRecord(date, user!.id), data)
-          }
-        })
-      }
-
+      const local = await db.daily_records.where('date').equals(date).first()
+      if (!local || (local as { deleted_at?: string | null }).deleted_at) return null
       return local
-    }
+    },
   })
 
   const upsert = useMutation({
     mutationFn: async (payload: Record<string, unknown>) => {
       if (!user) return
       const existing = await db.daily_records.where('date').equals(date).first()
-      const tasks = await db.tasks.where('date').equals(date).toArray()
-      
-      const mood = payload.mood !== undefined ? (payload.mood as number | null) : (existing?.mood ?? null)
-      const energy_am = payload.energy_am !== undefined ? (payload.energy_am as number | null) : (existing?.energy_am ?? null)
-      const energy_pm = payload.energy_pm !== undefined ? (payload.energy_pm as number | null) : (existing?.energy_pm ?? null)
+      const tasks = (await db.tasks.where('date').equals(date).toArray()).filter(
+        t => !(t as { deleted_at?: string | null }).deleted_at
+      )
+
+      const mood =
+        payload.mood !== undefined ? (payload.mood as number | null) : (existing?.mood ?? null)
+      const energy_am =
+        payload.energy_am !== undefined
+          ? (payload.energy_am as number | null)
+          : (existing?.energy_am ?? null)
+      const energy_pm =
+        payload.energy_pm !== undefined
+          ? (payload.energy_pm as number | null)
+          : (existing?.energy_pm ?? null)
       const score = calculateDayScore(tasks, mood, energy_am, energy_pm)
+      const now = new Date().toISOString()
 
       const record = {
         ...(existing ?? {}),
@@ -63,14 +49,27 @@ export function useDailyRecord(date: string) {
         user_id: user.id,
         date,
         day_score: score,
-        updated_at: new Date().toISOString(),
-        created_at: existing?.created_at ?? new Date().toISOString(),
+        updated_at: now,
+        created_at: existing?.created_at ?? now,
       }
-      await db.daily_records.put(record as Parameters<typeof db.daily_records.put>[0])
-      await enqueueSync('daily_records', existing ? 'update' : 'insert', record)
+
+      await db.transaction('rw', [db.daily_records, db.outbox], async () => {
+        await db.daily_records.put(record as Parameters<typeof db.daily_records.put>[0])
+        await enqueueOutboxItem(
+          db,
+          'daily_records',
+          existing ? 'update' : 'insert',
+          record.id,
+          record,
+          existing?.updated_at || null
+        )
+      })
       return record
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: QK.dailyRecord(date, user?.id ?? '') })
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: QK.dailyRecord(date, user?.id ?? '') })
+      qc.invalidateQueries({ queryKey: QK.dailyRecordsRangeAll() })
+    },
   })
 
   return { ...query, upsert }
