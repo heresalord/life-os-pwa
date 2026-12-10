@@ -1,0 +1,94 @@
+name: Security checks
+
+# Secret scanning + workflow hygiene on every push/PR.
+# This is a lightweight in-repo scanner (no third-party action, no token
+# permissions beyond reading contents). It complements — not replaces —
+# GitHub secret scanning / push protection, which should be enabled in
+# repository settings, and a full-history scan (e.g. gitleaks) after the
+# credential rotation + history cleanup.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Scan tracked files for committed secrets
+        run: |
+          set -eu
+          fail=0
+
+          # Files that must never be tracked.
+          for pattern in '.env' '.env.local' '*.jks' '*.keystore' \
+                         '*.keystore.b64' 'keystore.properties' \
+                         'just in case.txt'; do
+            if git ls-files -- "$pattern" | grep -q .; then
+              echo "::error::Tracked file matches forbidden pattern: $pattern"
+              fail=1
+            fi
+          done
+
+          # High-confidence secret shapes in tracked text files.
+          # (File names only are reported; matched values are never printed.)
+          scan() {
+            description="$1"
+            regex="$2"
+            files=$(git grep -l -I -E "$regex" -- \
+              ':!package-lock.json' ':!.github/workflows/security.yml' \
+              || true)
+            if [ -n "$files" ]; then
+              echo "::error::Possible $description in:"
+              echo "$files"
+              fail=1
+            fi
+          }
+          scan 'private key block' '-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----'
+          scan 'Supabase service-role key assignment' '(SUPABASE_SERVICE_ROLE_KEY|service_role_key)[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9._-]{20,}'
+          scan 'VAPID private key assignment' 'VAPID_PRIVATE(_KEY)?[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9._-]{20,}'
+          scan 'hardcoded signing password' '(storePassword|keyPassword)[[:space:]]*[:=][[:space:]]*[^$%[:space:]]'
+          scan 'Resend API key' 're_[A-Za-z0-9]{20,}'
+          scan 'GitHub token' '(ghp|github_pat)_[A-Za-z0-9_]{20,}'
+
+          # Workflows must not embed secret values or use pull_request_target.
+          if grep -R -q 'pull_request_target' .github/workflows/; then
+            echo "::error::pull_request_target is not allowed"
+            fail=1
+          fi
+
+          exit "$fail"
+
+      - name: Check workflow permissions and action pinning
+        run: |
+          set -eu
+          fail=0
+          for workflow in .github/workflows/*.yml .github/workflows/*.yaml; do
+            [ -f "$workflow" ] || continue
+            if ! grep -q '^permissions:' "$workflow"; then
+              echo "::error::$workflow has no top-level permissions block"
+              fail=1
+            fi
+            # Every action must be pinned to a full 40-char commit SHA.
+            unpinned=$(grep -E '^[[:space:]]*-?[[:space:]]*uses:' "$workflow" \
+              | grep -vE '@[0-9a-f]{40}([[:space:]]|$)' || true)
+            if [ -n "$unpinned" ]; then
+              echo "::error::$workflow has unpinned actions:"
+              echo "$unpinned"
+              fail=1
+            fi
+          done
+          exit "$fail"
