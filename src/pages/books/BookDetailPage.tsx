@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useId } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -13,6 +13,7 @@ import { Star } from 'lucide-react'
 import { haptic } from '../../lib/haptic'
 import { differenceInDays, format, parseISO } from 'date-fns'
 import clsx from 'clsx'
+import { useTranslation, parseLocalizedNumber } from '../../i18n'
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 interface ReadingSession {
@@ -25,18 +26,19 @@ interface ReadingSession {
 }
 
 // ─── Constants ──────────────────────────────────────────────────────────────
-const SOURCE_LABELS: Record<'physical' | 'ebook' | 'audiobook' | 'library', { label: string; icon: React.ComponentType<any> }> = {
-  physical:  { label: 'Physical',  icon: BookOpen },
-  ebook:     { label: 'E-Book',    icon: Smartphone },
-  audiobook: { label: 'Audiobook', icon: Headphones },
-  library:   { label: 'Library',   icon: Library },
+const SOURCE_LABELS: Record<'physical' | 'ebook' | 'audiobook' | 'library', { labelKey: string; icon: React.ComponentType<any> }> = {
+  physical:  { labelKey: 'domains.books.sourcePhysical',  icon: BookOpen },
+  ebook:     { labelKey: 'domains.books.sourceEbook',     icon: Smartphone },
+  audiobook: { labelKey: 'domains.books.sourceAudiobook', icon: Headphones },
+  library:   { labelKey: 'domains.books.sourceLibrary',   icon: Library },
 }
 
 // ─── Sub-components ─────────────────────────────────────────────────────────
 function StarRating({ value, size = 16 }: { value: number | null; size?: number }) {
+  const { t } = useTranslation()
   if (!value) return null
   return (
-    <div className="flex items-center gap-1">
+    <div role="img" aria-label={t('domains.books.ratingValue', { count: value })} className="flex items-center gap-1">
       {[1, 2, 3, 4, 5].map(n => (
         <Star key={n} size={size}
           className={n <= value ? 'text-warning fill-warning' : 'text-border'}
@@ -49,6 +51,7 @@ function StarRating({ value, size = 16 }: { value: number | null; size?: number 
 
 /** Mini SVG bar-chart sparkline for pages-per-session */
 function SessionSparkline({ sessions }: { sessions: ReadingSession[] }) {
+  const { t, formatDate } = useTranslation()
   if (sessions.length === 0) return null
   const values = sessions.map(s => s.end_page - s.start_page)
   const max = Math.max(...values, 1)
@@ -58,7 +61,7 @@ function SessionSparkline({ sessions }: { sessions: ReadingSession[] }) {
   const gap = values.length > 1 ? (W - BAR_W * values.length) / (values.length - 1) : 0
 
   return (
-    <svg width={W} height={H} className="overflow-visible">
+    <svg role="img" aria-label={t('domains.books.sparklineSummary', { count: sessions.length, longest: max })} width={W} height={H} className="overflow-visible">
       {values.map((v, i) => {
         const barH = Math.max(2, Math.round((v / max) * (H - 6)))
         const x = i * (BAR_W + gap)
@@ -69,7 +72,7 @@ function SessionSparkline({ sessions }: { sessions: ReadingSession[] }) {
               rx={3} fill="currentColor"
               className="text-accent/70"
             />
-            <title>{v} pages on {sessions[i].date}</title>
+            <title>{t('domains.books.sessionBarTitle', { count: v, date: formatDate(parseISO(sessions[i].date)) })}</title>
           </g>
         )
       })}
@@ -110,22 +113,27 @@ function deriveReadingStats(
     const daysLeft  = Math.ceil(pagesLeft / avgPagesPerDay)
     const finishDate = new Date()
     finishDate.setDate(finishDate.getDate() + daysLeft)
-    estimatedFinish = format(finishDate, 'MMM d, yyyy')
+    estimatedFinish = finishDate.toISOString()
   }
 
   // Achievement badges
-  const badges: { icon: string; label: string }[] = []
-  if (avgSpeed !== null && avgSpeed >= 50) badges.push({ icon: '🔥', label: 'Speed Reader' })
-  if (longestSession >= 100)              badges.push({ icon: '📚', label: 'Marathon' })
+  const badges: { icon: string; labelKey: string }[] = []
+  if (avgSpeed !== null && avgSpeed >= 50) badges.push({ icon: '🔥', labelKey: 'domains.books.badgeSpeed' })
+  if (longestSession >= 100)              badges.push({ icon: '📚', labelKey: 'domains.books.badgeMarathon' })
   if (finishedAt && startedAt && differenceInDays(parseISO(finishedAt), parseISO(startedAt)) <= 7)
-    badges.push({ icon: '⚡', label: 'Lightning Finish' })
-  if (sessions.length >= 10)              badges.push({ icon: '🗓️', label: 'Consistent Reader' })
+    badges.push({ icon: '⚡', labelKey: 'domains.books.badgeLightning' })
+  if (sessions.length >= 10)              badges.push({ icon: '🗓️', labelKey: 'domains.books.badgeConsistent' })
 
   return { avgPagesPerDay, avgSpeed, daysReading, longestSession, estimatedFinish, totalPagesRead, badges, sortedSessions }
 }
 
 // ─── Main Page ───────────────────────────────────────────────────────────────
 export function BookDetailPage() {
+  const { t, formatNumber, formatPercent, formatDate } = useTranslation()
+  const uid = useId()
+  const currentPageId = `${uid}-current-page`
+  const durationId = `${uid}-duration`
+  const shelfLabel = (name: string) => t(`domains.books.shelves.${name}`, name)
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { data: book, isLoading } = useBookQuery(id || '')
@@ -161,10 +169,10 @@ export function BookDetailPage() {
   if (!book) {
     return (
       <div className="space-y-4 max-w-xl mx-auto py-12 text-center">
-        <p className="text-text-secondary text-sm">Book not found.</p>
+        <p className="text-text-secondary text-sm">{t('domains.books.bookNotFound')}</p>
         <button onClick={() => navigate('/books')}
           className="px-4 py-2 bg-surface-2 border border-border text-xs rounded-xl font-medium text-text hover:text-accent transition-colors">
-          Back to Library
+          {t('domains.books.backToLibrary')}
         </button>
       </div>
     )
@@ -179,13 +187,13 @@ export function BookDetailPage() {
 
   const handleLogSession = async (e: React.FormEvent) => {
     e.preventDefault()
-    const newPage = parseInt(currentPageInput)
+    const newPage = Math.round(parseLocalizedNumber(currentPageInput))
     if (isNaN(newPage) || newPage < 0) return
 
     const prevPage = book.current_page || 0
     const startPage = Math.min(prevPage, newPage)
     const endPage   = Math.max(prevPage, newPage)
-    const duration  = durationInput ? parseInt(durationInput) : null
+    const duration  = durationInput ? Math.round(parseLocalizedNumber(durationInput)) : null
 
     // Build a new session entry
     const newSession: ReadingSession = {
@@ -230,7 +238,7 @@ export function BookDetailPage() {
     const text = quoteText.trim()
     if (!text) return
     haptic('light')
-    addQuote.mutate({ text, page: quotePage ? parseInt(quotePage) : null }, {
+    addQuote.mutate({ text, page: quotePage ? Math.round(parseLocalizedNumber(quotePage)) : null }, {
       onSuccess: () => { setQuoteText(''); setQuotePage('') }
     })
   }
@@ -242,10 +250,10 @@ export function BookDetailPage() {
     'to-read':   'text-text-muted bg-surface-2 border-border/80',
   }[book.status] ?? 'text-text-muted bg-surface-2'
 
-  const statusLabel = {
-    'to-read': 'To read', 'reading': 'Reading',
-    'finished': 'Finished', 'abandoned': 'Abandoned',
-  }[book.status] ?? book.status
+  const statusLabel = t({
+    'to-read': 'domains.books.statusToRead', 'reading': 'domains.books.statusReading',
+    'finished': 'domains.books.statusFinished', 'abandoned': 'domains.books.statusAbandoned',
+  }[book.status] ?? '', book.status)
 
   const sourceLabelObj = book.source ? (SOURCE_LABELS[book.source] ?? null) : null
   const SourceIcon = sourceLabelObj?.icon
@@ -258,7 +266,7 @@ export function BookDetailPage() {
     <div className="space-y-6 lg:max-w-4xl">
       <button onClick={() => navigate('/books')}
         className="flex items-center gap-1 text-xs font-semibold text-text-secondary hover:text-text transition-colors">
-        <ChevronLeft size={16} /> Back to Library
+        <ChevronLeft size={16} /> {t('domains.books.backToLibrary')}
       </button>
 
       {/* ── Hero ── */}
@@ -276,7 +284,7 @@ export function BookDetailPage() {
           </h1>
           {book.author && (
             <p className="text-sm text-text-secondary">
-              by{' '}
+              {t('domains.books.byAuthor', { author: '' }).trim()}{' '}
               <button
                 onClick={() => navigate(`/books/author/${encodeURIComponent(book.author!)}`)}
                 className="font-medium text-text hover:text-accent transition-colors"
@@ -288,17 +296,17 @@ export function BookDetailPage() {
         </div>
 
         <div className="flex flex-wrap justify-center gap-2 items-center">
-          <span className={clsx('text-[10px] font-bold uppercase tracking-wider px-3 py-0.5 rounded-full border', statusColor)}>
+          <span className={clsx('text-xs font-bold uppercase tracking-wider px-3 py-0.5 rounded-full border', statusColor)}>
             {statusLabel}
           </span>
           {sourceLabelObj && SourceIcon && (
-            <span className="flex items-center gap-1 text-[10px] font-medium bg-surface-2 border border-border text-text-secondary px-3 py-0.5 rounded-full">
+            <span className="flex items-center gap-1 text-xs font-medium bg-surface-2 border border-border text-text-secondary px-3 py-0.5 rounded-full">
               <SourceIcon size={10} />
-              <span>{sourceLabelObj.label}</span>
+              <span>{t(sourceLabelObj.labelKey)}</span>
             </span>
           )}
           {book.genre && (
-            <span className="text-[10px] font-medium bg-accent/10 border border-accent/25 text-accent px-3 py-0.5 rounded-full">
+            <span className="text-xs font-medium bg-accent/10 border border-accent/25 text-accent px-3 py-0.5 rounded-full">
               🏷️ {book.genre}
             </span>
           )}
@@ -311,8 +319,8 @@ export function BookDetailPage() {
         {shelves.length > 0 && (
           <div className="flex flex-wrap justify-center gap-1">
             {shelves.map(shelf => (
-              <span key={shelf} className="text-[9px] bg-surface-2 border border-border text-text-muted px-2 py-0.5 rounded-md font-medium">
-                📁 {shelf}
+              <span key={shelf} className="text-xs bg-surface-2 border border-border text-text-muted px-2 py-0.5 rounded-md font-medium">
+                📁 {shelfLabel(shelf)}
               </span>
             ))}
           </div>
@@ -327,7 +335,7 @@ export function BookDetailPage() {
             }}
             className="mt-1 px-5 py-2 bg-accent text-bg font-semibold text-xs rounded-xl hover:bg-accent-dim transition-colors flex items-center gap-2 shadow-sm"
           >
-            <BookOpen size={14} /> Update Progress
+            <BookOpen size={14} /> {t('domains.books.updateProgress')}
           </button>
         )}
       </div>
@@ -342,26 +350,26 @@ export function BookDetailPage() {
           {book.total_pages ? (
             <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)] space-y-3">
               <div className="flex justify-between items-center">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">Progress</h3>
-                <span className="text-xs font-bold text-text">{progressPct}%</span>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">{t('domains.books.progress')}</h3>
+                <span className="text-xs font-bold text-text">{formatPercent((progressPct ?? 0) / 100)}</span>
               </div>
-              <div className="h-2.5 bg-surface-2 rounded-full overflow-hidden border border-border">
+              <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPct ?? 0} aria-label={t('domains.books.progress')} className="h-2.5 bg-surface-2 rounded-full overflow-hidden border border-border">
                 <div
                   className="h-full bg-info/60 rounded-full transition-all duration-500 ease-out"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
-              <div className="flex justify-between text-[11px] text-text-secondary">
-                <span>Page {book.current_page || 0}</span>
-                <span>{pagesLeft} pages left</span>
-                <span>of {book.total_pages}</span>
+              <div className="flex justify-between text-xs text-text-secondary">
+                <span>{t('domains.books.pageN', { page: formatNumber(book.current_page || 0) })}</span>
+                <span>{t('domains.books.pagesLeft', { count: pagesLeft ?? 0 })}</span>
+                <span>{t('domains.books.ofTotal', { total: formatNumber(book.total_pages) })}</span>
               </div>
             </div>
           ) : (
             book.status === 'reading' && (
               <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)]">
                 <p className="text-xs text-text-muted italic text-center">
-                  Add total pages to track progress.
+                  {t('domains.books.addTotalPages')}
                 </p>
               </div>
             )
@@ -371,15 +379,15 @@ export function BookDetailPage() {
           {stats && (
             <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)] space-y-4">
               <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
-                <BarChart2 size={14} className="text-accent" /> Reading Stats
+                <BarChart2 size={14} className="text-accent" /> {t('domains.books.readingStats')}
               </h3>
 
               {/* Achievement badges */}
               {stats.badges.length > 0 && (
                 <div className="flex flex-wrap gap-2">
                   {stats.badges.map(b => (
-                    <span key={b.label} className="text-[10px] font-bold px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-accent flex items-center gap-1">
-                      {b.icon} {b.label}
+                    <span key={b.labelKey} className="text-xs font-bold px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-accent flex items-center gap-1">
+                      {b.icon} {t(b.labelKey)}
                     </span>
                   ))}
                 </div>
@@ -388,54 +396,54 @@ export function BookDetailPage() {
               {/* Stats grid */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="bg-surface-2 border border-border rounded-xl p-3 space-y-0.5">
-                  <div className="flex items-center gap-1 text-[10px] text-text-muted uppercase tracking-wider font-semibold">
-                    <TrendingUp size={10} /> Avg pace
+                  <div className="flex items-center gap-1 text-xs text-text-muted uppercase tracking-wider font-semibold">
+                    <TrendingUp size={10} /> {t('domains.books.avgPace')}
                   </div>
                   <p className="text-lg font-display font-bold text-text">
                     {stats.avgPagesPerDay}
-                    <span className="text-[10px] text-text-muted font-normal ml-1">pages/day</span>
+                    <span className="text-xs text-text-muted font-normal ml-1">{t('domains.books.pagesPerDayUnit')}</span>
                   </p>
                 </div>
 
                 {stats.avgSpeed !== null && (
                   <div className="bg-surface-2 border border-border rounded-xl p-3 space-y-0.5">
-                    <div className="flex items-center gap-1 text-[10px] text-text-muted uppercase tracking-wider font-semibold">
-                      <Zap size={10} /> Reading speed
+                    <div className="flex items-center gap-1 text-xs text-text-muted uppercase tracking-wider font-semibold">
+                      <Zap size={10} /> {t('domains.books.readingSpeed')}
                     </div>
                     <p className="text-lg font-display font-bold text-text">
                       {stats.avgSpeed}
-                      <span className="text-[10px] text-text-muted font-normal ml-1">pages/hr</span>
+                      <span className="text-xs text-text-muted font-normal ml-1">{t('domains.books.pagesPerHourUnit')}</span>
                     </p>
                   </div>
                 )}
 
                 <div className="bg-surface-2 border border-border rounded-xl p-3 space-y-0.5">
-                  <div className="flex items-center gap-1 text-[10px] text-text-muted uppercase tracking-wider font-semibold">
-                    <Clock size={10} /> Days reading
+                  <div className="flex items-center gap-1 text-xs text-text-muted uppercase tracking-wider font-semibold">
+                    <Clock size={10} /> {t('domains.books.daysReading')}
                   </div>
                   <p className="text-lg font-display font-bold text-text">
                     {stats.daysReading}
-                    <span className="text-[10px] text-text-muted font-normal ml-1">days</span>
+                    <span className="text-xs text-text-muted font-normal ml-1">{t('domains.books.daysUnit')}</span>
                   </p>
                 </div>
 
                 <div className="bg-surface-2 border border-border rounded-xl p-3 space-y-0.5">
-                  <div className="flex items-center gap-1 text-[10px] text-text-muted uppercase tracking-wider font-semibold">
-                    <Award size={10} /> Longest session
+                  <div className="flex items-center gap-1 text-xs text-text-muted uppercase tracking-wider font-semibold">
+                    <Award size={10} /> {t('domains.books.longestSession')}
                   </div>
                   <p className="text-lg font-display font-bold text-text">
                     {stats.longestSession}
-                    <span className="text-[10px] text-text-muted font-normal ml-1">pages</span>
+                    <span className="text-xs text-text-muted font-normal ml-1">{t('domains.books.pagesUnit')}</span>
                   </p>
                 </div>
 
                 {stats.estimatedFinish && (
                   <div className="col-span-2 bg-accent/5 border border-accent/20 rounded-xl p-3 space-y-0.5">
-                    <div className="flex items-center gap-1 text-[10px] text-accent uppercase tracking-wider font-semibold">
-                      <Target size={10} /> Est. finish date
+                    <div className="flex items-center gap-1 text-xs text-accent uppercase tracking-wider font-semibold">
+                      <Target size={10} /> {t('domains.books.estFinish')}
                     </div>
                     <p className="text-sm font-display font-bold text-accent">
-                      {stats.estimatedFinish}
+                      {formatDate(parseISO(stats.estimatedFinish))}
                     </p>
                   </div>
                 )}
@@ -444,27 +452,27 @@ export function BookDetailPage() {
               {/* Sessions sparkline */}
               {stats.sortedSessions.length > 1 && (
                 <div className="space-y-2">
-                  <p className="text-[10px] text-text-muted uppercase tracking-wider font-semibold">
-                    Pages per session ({stats.sortedSessions.length} sessions)
+                  <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">
+                    {t('domains.books.pagesPerSession', { count: stats.sortedSessions.length })}
                   </p>
                   <SessionSparkline sessions={stats.sortedSessions} />
-                  <div className="flex justify-between text-[10px] text-text-muted">
-                    <span>{stats.sortedSessions[0]?.date}</span>
-                    <span>{stats.sortedSessions[stats.sortedSessions.length - 1]?.date}</span>
+                  <div className="flex justify-between text-xs text-text-muted">
+                    <span>{stats.sortedSessions[0] ? formatDate(parseISO(stats.sortedSessions[0].date)) : ''}</span>
+                    <span>{stats.sortedSessions.length ? formatDate(parseISO(stats.sortedSessions[stats.sortedSessions.length - 1].date)) : ''}</span>
                   </div>
                 </div>
               )}
 
               {/* Recent sessions list */}
               <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                <p className="text-[10px] text-text-muted uppercase tracking-wider font-semibold sticky top-0 bg-surface pb-1">Recent sessions</p>
+                <p className="text-xs text-text-muted uppercase tracking-wider font-semibold sticky top-0 bg-surface pb-1">{t('domains.books.recentSessions')}</p>
                 {[...stats.sortedSessions].reverse().slice(0, 8).map(s => (
-                  <div key={s.id} className="flex items-center justify-between text-[11px] text-text-secondary bg-surface-2 px-3 py-2 rounded-lg border border-border/60">
-                    <span className="text-text-muted">{s.date}</span>
-                    <span className="font-semibold text-text">{s.end_page - s.start_page} pages</span>
+                  <div key={s.id} className="flex items-center justify-between text-xs text-text-secondary bg-surface-2 px-3 py-2 rounded-lg border border-border/60">
+                    <span className="text-text-muted">{formatDate(parseISO(s.date))}</span>
+                    <span className="font-semibold text-text">{t('domains.books.pagesCount', { count: s.end_page - s.start_page })}</span>
                     {s.duration_minutes && (
                       <span className="text-text-muted flex items-center gap-0.5">
-                        <Clock size={9} /> {s.duration_minutes}m
+                        <Clock size={9} /> {t('domains.books.minutesShort', { count: s.duration_minutes })}
                       </span>
                     )}
                   </div>
@@ -477,7 +485,7 @@ export function BookDetailPage() {
           {book.status === 'finished' && book.reflection && (
             <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)] space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
-                <Award size={14} className="text-success" /> Finish Reflection
+                <Award size={14} className="text-success" /> {t('domains.books.finishReflection')}
               </h3>
               <div className="space-y-4 mt-2">
                 {book.reflection.split('\n\n').map((section, i) => (
@@ -498,7 +506,7 @@ export function BookDetailPage() {
           {/* Abandon reason */}
           {book.status === 'abandoned' && book.abandon_reason && (
             <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)]">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted mb-2">Reason for Abandoning</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted mb-2">{t('domains.books.abandonReason')}</h3>
               <p className="text-sm text-text italic">"{book.abandon_reason}"</p>
             </div>
           )}
@@ -509,15 +517,15 @@ export function BookDetailPage() {
 
           {/* Details */}
           <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)] space-y-4 text-xs">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">Details</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted">{t('domains.books.details')}</h3>
             <div className="space-y-2">
               {[
-                { label: 'Language',  value: book.language || '—' },
-                { label: 'ISBN',      value: book.isbn || '—' },
-                { label: 'Added on',  value: book.added_at },
-                { label: 'Started',   value: book.started_at },
-                { label: 'Finished',  value: book.finished_at },
-                { label: 'Sessions',  value: sessions.length > 0 ? `${sessions.length} logged` : null },
+                { label: t('domains.books.language'),  value: book.language || '—' },
+                { label: t('domains.books.isbn'),      value: book.isbn || '—' },
+                { label: t('domains.books.addedOn'),   value: book.added_at ? formatDate(parseISO(book.added_at)) : null },
+                { label: t('domains.books.started'),   value: book.started_at ? formatDate(parseISO(book.started_at)) : null },
+                { label: t('domains.books.finishedOn'), value: book.finished_at ? formatDate(parseISO(book.finished_at)) : null },
+                { label: t('domains.books.sessions'),  value: sessions.length > 0 ? t('domains.books.sessionsLogged', { count: sessions.length }) : null },
               ].filter(r => r.value).map(r => (
                 <div key={r.label} className="flex justify-between border-b border-border/40 pb-2 last:border-0 last:pb-0">
                   <span className="text-text-secondary">{r.label}</span>
@@ -530,28 +538,28 @@ export function BookDetailPage() {
           {/* Quotes */}
           <div className="bg-surface border border-border p-4 rounded-2xl shadow-[var(--shadow-card)] space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted flex items-center gap-2">
-              <QuoteIcon size={14} /> Quotes
+              <QuoteIcon size={14} /> {t('domains.books.quotes')}
             </h3>
             <form onSubmit={handleAddQuote} className="space-y-2">
               <textarea
                 required rows={2}
                 value={quoteText}
                 onChange={e => setQuoteText(e.target.value)}
-                placeholder="Type or paste a quote…"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-xs text-text placeholder-text-muted focus:border-accent focus:outline-none resize-none"
+                placeholder={t('domains.books.quotePlaceholderShort')} aria-label={t('domains.books.quotes')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-xs text-text placeholder-text-muted focus:border-accent resize-none"
               />
               <div className="flex gap-2">
                 <input
-                  type="number" min="1"
+                  type="text" inputMode="numeric" aria-label={t('domains.books.pageNumber')}
                   value={quotePage}
                   onChange={e => setQuotePage(e.target.value)}
-                  placeholder="Page #"
-                  className="selectable w-20 bg-surface-2 border border-border rounded-xl px-3 py-2 text-xs text-text placeholder-text-muted focus:border-accent focus:outline-none"
+                  placeholder={t('domains.books.pageNumber')}
+                  className="selectable w-20 bg-surface-2 border border-border rounded-xl px-3 py-2 text-xs text-text placeholder-text-muted focus:border-accent"
                 />
-                <button type="submit"
+                <button aria-label={t('domains.books.saveQuote')} type="submit"
                   disabled={!quoteText.trim() || addQuote.isPending}
                   className="flex-1 py-2 bg-accent text-bg font-semibold text-xs rounded-xl hover:bg-accent-dim transition-colors disabled:opacity-40">
-                  Save Quote
+                  {t('domains.books.saveQuote')}
                 </button>
               </div>
             </form>
@@ -562,16 +570,16 @@ export function BookDetailPage() {
                 </div>
               )}
               {!isLoadingQuotes && quotes.length === 0 && (
-                <p className="text-xs text-text-muted italic text-center py-4">No quotes saved yet.</p>
+                <p className="text-xs text-text-muted italic text-center py-4">{t('domains.books.noQuotes')}</p>
               )}
               {quotes.map(q => (
                 <div key={q.id} className="group/quote relative bg-surface-2 border border-border p-3 rounded-xl">
                   <p className="text-xs text-text leading-relaxed italic">"{q.text}"</p>
-                  {q.page && <p className="text-[10px] text-text-muted mt-2">— p. {q.page}</p>}
+                  {q.page && <p className="text-xs text-text-muted mt-2">{t('domains.books.quotePage', { page: formatNumber(q.page) })}</p>}
                   <button
                     onClick={() => { haptic('light'); deleteQuote.mutate(q.id) }}
-                    className="absolute top-2 right-2 p-1 text-text-muted opacity-0 group-hover/quote:opacity-100 focus:opacity-100 hover:text-danger transition-all"
-                    title="Delete quote"
+                    className="absolute top-2 right-2 p-1 min-w-11 min-h-11 flex items-center justify-center text-text-muted opacity-100 sm:opacity-0 sm:group-hover/quote:opacity-100 focus:opacity-100 hover:text-danger transition-all"
+                    title={t('domains.books.deleteQuote')} aria-label={t('domains.books.deleteQuote')}
                   >
                     <X size={12} />
                   </button>
@@ -592,59 +600,59 @@ export function BookDetailPage() {
           >
             <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-5">
-              <Dialog.Title className="text-base font-medium text-text">Update Progress</Dialog.Title>
-              <Dialog.Close className="text-text-muted hover:text-text"><X size={18} /></Dialog.Close>
+              <Dialog.Title className="text-base font-medium text-text">{t('domains.books.updateProgress')}</Dialog.Title>
+              <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></Dialog.Close>
             </div>
 
             <form onSubmit={handleLogSession} className="space-y-4">
               {/* Current page */}
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">
-                  Current Page
+                <label htmlFor={currentPageId} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">
+                  {t('domains.books.currentPage')}
                 </label>
                 <input
+                  id={currentPageId}
                   required autoFocus
-                  type="number"
-                  min="0"
-                  max={book.total_pages ?? undefined}
+                  type="text"
+                  inputMode="numeric"
                   value={currentPageInput}
                   onChange={e => setCurrentPageInput(e.target.value)}
-                  placeholder={`e.g. ${Math.min((book.current_page || 0) + 20, book.total_pages || 999)}`}
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text text-lg font-semibold focus:border-accent focus:outline-none"
+                  placeholder={t('domains.books.currentPagePlaceholder', { page: Math.min((book.current_page || 0) + 20, book.total_pages || 999) })}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text text-lg font-semibold focus:border-accent"
                 />
                 {book.total_pages ? (
-                  <p className="text-[11px] text-text-muted mt-2 text-right">
-                    of {book.total_pages} total pages
+                  <p className="text-xs text-text-muted mt-2 text-right">
+                    {t('domains.books.ofTotalPagesLong', { total: formatNumber(book.total_pages) })}
                   </p>
                 ) : null}
               </div>
 
               {/* Optional duration */}
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
-                  <Clock size={10} /> Time spent (minutes)
-                  <span className="text-text-muted/60 normal-case tracking-normal ml-1">optional</span>
+                <label htmlFor={durationId} className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
+                  <Clock size={10} /> {t('domains.books.timeSpent')}
+                  <span className="text-text-muted/60 normal-case tracking-normal ml-1">{t('domains.books.optional')}</span>
                 </label>
                 <input
-                  type="number"
-                  min="1"
-                  max="600"
+                  id={durationId}
+                  type="text"
+                  inputMode="numeric"
                   value={durationInput}
                   onChange={e => setDurationInput(e.target.value)}
-                  placeholder="e.g. 30"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text text-lg font-semibold focus:border-accent focus:outline-none"
+                  placeholder={t('domains.books.durationPlaceholder')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text text-lg font-semibold focus:border-accent"
                 />
-                <p className="text-[11px] text-text-muted mt-2">
-                  Used to calculate your reading speed.
+                <p className="text-xs text-text-muted mt-2">
+                  {t('domains.books.durationHint')}
                 </p>
               </div>
 
-              <button
+              <button aria-label={updateBook.isPending ? t('domains.books.saving') : t('domains.books.saveProgress')}
                 type="submit"
                 disabled={updateBook.isPending}
                 className="w-full py-3 bg-accent text-bg font-semibold rounded-xl hover:bg-accent-dim transition-colors disabled:opacity-50"
               >
-                {updateBook.isPending ? 'Saving…' : 'Save Progress'}
+                {updateBook.isPending ? t('domains.books.saving') : t('domains.books.saveProgress')}
               </button>
             </form>
           </Dialog.Content>

@@ -1,5 +1,5 @@
-import { supabase } from '../lib/supabase'
-import type { Message, MessageAttachment } from '../db/schema'
+import { callRpc } from '../lib/rpc'
+import type { Message, MessageAttachment } from '../types/models'
 
 export interface ConversationSummary {
   conversation_id: string
@@ -18,12 +18,9 @@ export interface ConversationSummary {
   unread_count: number
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const supa = supabase as any
-
 /** Get or create a 1:1 direct chat with a friend */
 export async function getOrCreateDirectConversation(friendId: string): Promise<string> {
-  const { data, error } = await supa.rpc('get_or_create_direct_conversation', {
+  const { data, error } = await callRpc('get_or_create_direct_conversation', {
     p_friend_id: friendId,
   })
   if (error) throw error
@@ -34,13 +31,13 @@ export async function getOrCreateDirectConversation(friendId: string): Promise<s
 export async function sendMessage(params: {
   id?: string
   conversationId: string
-  kind: 'text' | 'attachment' | 'system'
+  kind: 'text' | 'attachment'
   body?: string | null
   attachment?: MessageAttachment | null
   replyTo?: string | null
 }): Promise<Message> {
   const messageId = params.id || crypto.randomUUID()
-  const { data, error } = await supa.rpc('send_message', {
+  const { data, error } = await callRpc('send_message', {
     p_id: messageId,
     p_conversation_id: params.conversationId,
     p_kind: params.kind,
@@ -54,12 +51,12 @@ export async function sendMessage(params: {
 
 /** Fetch all active conversations with previews and unread counts */
 export async function fetchMyConversations(): Promise<ConversationSummary[]> {
-  const { data, error } = await supa.rpc('get_my_conversations')
+  const { data, error } = await callRpc('get_my_conversations')
   if (error) throw error
-  return (data ?? []).map((row: any) => ({
+  return ((data ?? []) as ConversationSummary[]).map((row) => ({
     ...row,
     unread_count: Number(row.unread_count || 0),
-  })) as ConversationSummary[]
+  }))
 }
 
 /** Fetch paginated messages for a conversation */
@@ -68,9 +65,9 @@ export async function fetchConversationMessages(
   limit = 50,
   before?: string
 ): Promise<Message[]> {
-  const { data, error } = await supa.rpc('get_conversation_messages', {
+  const { data, error } = await callRpc('get_conversation_messages', {
     p_conversation_id: conversationId,
-    p_limit: limit,
+    p_limit: Math.min(Math.max(limit, 1), 100),
     p_before: before || null,
   })
   if (error) throw error
@@ -79,7 +76,7 @@ export async function fetchConversationMessages(
 
 /** Mark conversation as read */
 export async function markConversationRead(conversationId: string): Promise<boolean> {
-  const { data, error } = await supa.rpc('mark_conversation_read', {
+  const { data, error } = await callRpc('mark_conversation_read', {
     p_conversation_id: conversationId,
   })
   if (error) {
@@ -91,7 +88,7 @@ export async function markConversationRead(conversationId: string): Promise<bool
 
 /** Unsend a message (sender only) */
 export async function unsendMessage(messageId: string): Promise<boolean> {
-  const { data, error } = await supa.rpc('unsend_message', {
+  const { data, error } = await callRpc('unsend_message', {
     p_message_id: messageId,
   })
   if (error) throw error
@@ -100,7 +97,7 @@ export async function unsendMessage(messageId: string): Promise<boolean> {
 
 /** Edit a message within 15 minutes (sender only) */
 export async function editMessage(messageId: string, newBody: string): Promise<boolean> {
-  const { data, error } = await supa.rpc('edit_message', {
+  const { data, error } = await callRpc('edit_message', {
     p_message_id: messageId,
     p_new_body: newBody,
   })
@@ -110,7 +107,7 @@ export async function editMessage(messageId: string, newBody: string): Promise<b
 
 /** Hide conversation from list */
 export async function hideConversation(conversationId: string, hidden = true): Promise<boolean> {
-  const { data, error } = await supa.rpc('hide_conversation', {
+  const { data, error } = await callRpc('hide_conversation', {
     p_conversation_id: conversationId,
     p_hidden: hidden,
   })
@@ -120,7 +117,7 @@ export async function hideConversation(conversationId: string, hidden = true): P
 
 /** Mute conversation notifications */
 export async function muteConversation(conversationId: string, muted = true): Promise<boolean> {
-  const { data, error } = await supa.rpc('mute_conversation', {
+  const { data, error } = await callRpc('mute_conversation', {
     p_conversation_id: conversationId,
     p_muted: muted,
   })

@@ -2,12 +2,12 @@ import React, { useRef, useState } from 'react'
 import { Trash2, Pin, MoreHorizontal, Download, Copy, FolderInput, Files, Lock, Unlock } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import type { Note } from '../../db/schema'
+import type { Note } from '../../types/models'
 import { extractTags, stripTags } from '../../lib/noteTagUtils'
 import { useNoteMutations } from '../../hooks/useNoteMutations'
 import { useAppStore } from '../../store/useAppStore'
 import { getUserLocalDate } from '../../lib/dateUtils'
-import { formatEditedAt } from '../../lib/dateUtils'
+import { useTranslation } from '../../i18n'
 import { NotePinSetModal, NotePinUnlockModal } from './NotePinModal'
 import clsx from 'clsx'
 
@@ -67,6 +67,7 @@ export function NoteCard({
   isUnlocked?: boolean
   onUnlock?: (id: string) => void
 }) {
+  const { t, formatRelativeTime } = useTranslation()
   const [swiped, setSwiped] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [pinSetOpen, setPinSetOpen] = useState(false)
@@ -87,8 +88,8 @@ export function NoteCard({
   }
   const handleTouchEnd = () => { touchStartX.current = null }
 
-  const tags    = extractTags(note.content)
-  const snippet = stripTags(note.content).replace(/[#*`_~]/g, '').slice(0, 100).trim() || 'No content'
+  const tags    = isLocked ? [] : extractTags(note.content)
+  const snippet = isLocked ? '' : (stripTags(note.content).replace(/[#*`_~]/g, '').slice(0, 100).trim() || t('core.notes.no_content'))
 
   const confirmDelete = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -127,7 +128,7 @@ export function NoteCard({
       >
         {/* Swipe-reveal delete zone */}
         <div className="absolute inset-y-0 right-0 flex items-center justify-end bg-danger/20 px-4 w-full">
-          <button onClick={confirmDelete} className="p-2 text-danger hover:bg-danger/10 rounded-full transition-colors">
+          <button type="button" aria-label={t('core.common.delete_named', { name: note.title })} onClick={confirmDelete} className="p-2 min-h-11 min-w-11 flex items-center justify-center text-danger hover:bg-danger/10 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent">
             <Trash2 size={18} />
           </button>
         </div>
@@ -157,8 +158,11 @@ export function NoteCard({
             <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
               {/* Pin button */}
               <button
+                type="button"
+                aria-pressed={!!(note as any).pinned}
+                aria-label={(note as any).pinned ? t('core.notes.unpin_item', { title: note.title }) : t('core.notes.pin_item', { title: note.title })}
                 onClick={handlePin}
-                title={(note as any).pinned ? 'Unpin' : 'Pin'}
+                title={(note as any).pinned ? t('core.notes.unpin_item', { title: note.title }) : t('core.notes.pin_item', { title: note.title })}
                 className={clsx(
                   'p-1 rounded-md transition-colors',
                   (note as any).pinned
@@ -173,7 +177,9 @@ export function NoteCard({
               <DropdownMenu.Root>
                 <DropdownMenu.Trigger asChild>
                   <button
-                    className="p-1 rounded-md text-text-muted hover:text-text transition-colors opacity-60 md:opacity-0 md:group-hover:opacity-100"
+                    type="button"
+                    aria-label={t('core.notes.note_actions', { title: note.title })}
+                    className="p-1 min-h-11 min-w-11 flex items-center justify-center rounded-md text-text-muted hover:text-text transition-colors opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent"
                     onClick={e => e.stopPropagation()}
                   >
                     <MoreHorizontal size={14} />
@@ -187,10 +193,13 @@ export function NoteCard({
                   >
                     {/* Duplicate */}
                     <DropdownMenu.Item
-                      className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none"
+                      disabled={isLocked}
+                      title={isLocked ? t('core.notes.locked_action_blocked') : undefined}
+                      className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed"
                       onSelect={() => {
+                        if (isLocked) return
                         addNote.mutate({
-                          title: `Copy of ${note.title}`,
+                          title: t('core.notes.copy_of', { title: note.title }),
                           content: note.content,
                           date: today,
                           folder: (note as any).folder ?? 'All',
@@ -200,7 +209,7 @@ export function NoteCard({
                       }}
                     >
                       <Files size={13} className="text-text-muted" />
-                      Duplicate
+                      {t('core.notes.duplicate')}
                     </DropdownMenu.Item>
 
                     {/* Move to folder */}
@@ -208,7 +217,7 @@ export function NoteCard({
                       <DropdownMenu.Sub>
                         <DropdownMenu.SubTrigger className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none">
                           <FolderInput size={13} className="text-text-muted" />
-                          Move to Folder
+                          {t('core.notes.move_to_folder')}
                         </DropdownMenu.SubTrigger>
                         <DropdownMenu.Portal>
                           <DropdownMenu.SubContent className="z-50 bg-surface border border-border rounded-xl shadow-2xl py-1 min-w-[160px]">
@@ -221,7 +230,7 @@ export function NoteCard({
                                 {f === (note as any).folder && (
                                   <span className="w-1.5 h-1.5 rounded-full bg-accent flex-shrink-0" />
                                 )}
-                                <span className={f !== (note as any).folder ? 'pl-4' : ''}>{f}</span>
+                                <span className={f !== (note as any).folder ? 'pl-4' : ''}>{SYSTEM_FOLDERS.includes(f) ? t(`core.notes.folder_${f.toLowerCase()}`) : f}</span>
                               </DropdownMenu.Item>
                             ))}
                           </DropdownMenu.SubContent>
@@ -234,29 +243,35 @@ export function NoteCard({
                     {/* PIN lock / unlock */}
                     <DropdownMenu.Item
                       className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none"
-                      onSelect={() => setPinSetOpen(true)}
+                      onSelect={() => { if (isLocked) setPinUnlockOpen(true); else setPinSetOpen(true) }}
                     >
-                      {(note as any).pin_hash
-                        ? <><Unlock size={13} className="text-text-muted" /> Change / Remove PIN</>
-                        : <><Lock size={13} className="text-text-muted" /> Lock with PIN</>
+                      {isLocked
+                        ? <><Unlock size={13} className="text-text-muted" /> {t('core.notes.pin_unlock_prompt')}</>
+                        : (note as any).pin_hash
+                        ? <><Unlock size={13} className="text-text-muted" /> {t('core.notes.pin_change_remove')}</>
+                        : <><Lock size={13} className="text-text-muted" /> {t('core.notes.pin_lock')}</>
                       }
                     </DropdownMenu.Item>
 
                     <DropdownMenu.Separator className="h-px bg-border my-1" />
 
                     <DropdownMenu.Item
-                      className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none"
-                      onSelect={() => exportAsMarkdown(note)}
+                      disabled={isLocked}
+                      title={isLocked ? t('core.notes.locked_action_blocked') : undefined}
+                      className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed"
+                      onSelect={() => { if (!isLocked) exportAsMarkdown(note) }}
                     >
                       <Download size={13} className="text-text-muted" />
-                      Export as Markdown
+                      {t('core.notes.export_markdown')}
                     </DropdownMenu.Item>
                     <DropdownMenu.Item
-                      className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none"
-                      onSelect={() => copyAsPlainText(note)}
+                      disabled={isLocked}
+                      title={isLocked ? t('core.notes.locked_action_blocked') : undefined}
+                      className="flex items-center gap-2 px-3 py-2 text-sm text-text hover:bg-surface-2 cursor-pointer outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed"
+                      onSelect={() => { if (!isLocked) copyAsPlainText(note) }}
                     >
                       <Copy size={13} className="text-text-muted" />
-                      Copy as Plain Text
+                      {t('core.notes.copy_plain')}
                     </DropdownMenu.Item>
 
                     <DropdownMenu.Separator className="h-px bg-border my-1" />
@@ -266,7 +281,7 @@ export function NoteCard({
                       onSelect={() => setShowDeleteConfirm(true)}
                     >
                       <Trash2 size={13} />
-                      Delete
+                      {t('common.delete')}
                     </DropdownMenu.Item>
                   </DropdownMenu.Content>
                 </DropdownMenu.Portal>
@@ -277,7 +292,7 @@ export function NoteCard({
           {/* Locked overlay — subtle text without duplicate lock icon */}
           {isLocked ? (
             <p className="text-xs text-text-muted italic py-0.5">
-              Protected note — tap to unlock
+              {t('core.notes.protected_tap')}
             </p>
           ) : (
             <p className="text-xs text-text-secondary leading-relaxed line-clamp-2">
@@ -289,7 +304,7 @@ export function NoteCard({
           {!isLocked && tags.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-2">
               {tags.map(tag => (
-                <span key={tag} className="text-[10px] px-2 py-0.5 bg-accent/10 text-accent rounded-full font-medium">
+                <span key={tag} className="text-xs px-2 py-0.5 bg-accent/10 text-accent rounded-full font-medium">
                   #{tag}
                 </span>
               ))}
@@ -298,12 +313,12 @@ export function NoteCard({
 
           {/* Footer — lock icon removed per B5 spec (padlock beside title is kept) */}
           <div className="flex items-center justify-between mt-2">
-            <div className="text-[10px] text-text-muted">
-              {formatEditedAt(note.updated_at)}
+            <div className="text-xs text-text-muted">
+              {formatRelativeTime(note.updated_at)}
             </div>
             {!isLocked && wordCount !== undefined && wordCount > 0 && (
-              <div className="text-[10px] text-text-muted">
-                {wordCount} {wordCount === 1 ? 'word' : 'words'}
+              <div className="text-xs text-text-muted">
+                {t('core.common.word_count', { count: wordCount })}
               </div>
             )}
           </div>
@@ -319,22 +334,22 @@ export function NoteCard({
             style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
           >
             <div className="w-10 h-1 rounded-full bg-border mx-auto mb-5 sm:hidden" />
-            <Dialog.Title className="text-base font-medium text-text mb-1">Delete this note?</Dialog.Title>
+            <Dialog.Title className="text-base font-medium text-text mb-1">{t('core.notes.delete_confirm_title')}</Dialog.Title>
             <p className="text-sm text-text-secondary mb-5">
-              <span className="font-medium text-text">"{note.title}"</span> will be permanently deleted.
+              {t('core.notes.delete_confirm_message', { title: note.title })}
             </p>
             <div className="flex gap-3">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
                 className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 onClick={() => { setShowDeleteConfirm(false); onDelete(note.id) }}
                 className="flex-[2] py-3 bg-danger/15 text-danger font-medium rounded-xl hover:bg-danger/25 transition-colors"
               >
-                Delete
+                {t('common.delete')}
               </button>
             </div>
           </Dialog.Content>
@@ -350,7 +365,7 @@ export function NoteCard({
           await setPinHash.mutateAsync({ id: note.id, pin })
           onUnlock?.(note.id)
         }}
-        onRemove={(note as any).pin_hash ? async () => { await clearPinHash.mutateAsync(note.id) } : undefined}
+        onRemove={!isLocked && (note as any).pin_hash ? async () => { await clearPinHash.mutateAsync(note.id) } : undefined}
       />
 
       {/* PIN Unlock gate */}

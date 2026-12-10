@@ -1,9 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { UserSettingsRow, UserSettingsUpdate } from '../api/userSettings'
 import { useAuth } from './useAuth'
-import { useDb } from '../db/DbContext'
-import { enqueueOutboxItem } from '../lib/sync'
 import { QK } from '../lib/queryKeys'
+import { table, throwIfError, upsertRow } from '../lib/online'
 
 export function useUserSettings(): {
   data: UserSettingsRow | null | undefined
@@ -12,55 +11,37 @@ export function useUserSettings(): {
   upsert: ReturnType<typeof useMutation<UserSettingsRow | undefined, Error, UserSettingsUpdate>>
 } {
   const { user } = useAuth()
-  const db = useDb()
   const qc = useQueryClient()
 
   const query = useQuery<UserSettingsRow | null>({
     queryKey: QK.userSettings(user?.id ?? ''),
     enabled: !!user,
-    // Settings are fed from Dexie + delta pull + realtime
-    staleTime: Infinity,
+    staleTime: 30_000,
     queryFn: async () => {
-      const local = (await db.user_settings.get(user!.id)) ?? null
-      return local as UserSettingsRow | null
+      const { data, error } = await table('user_settings')
+        .select('*')
+        .eq('user_id', user!.id)
+        .maybeSingle()
+      throwIfError(error)
+      return (data ?? null) as UserSettingsRow | null
     },
   })
 
   const upsert = useMutation<UserSettingsRow | undefined, Error, UserSettingsUpdate>({
     mutationFn: async (updates) => {
-      if (!user) return undefined
-      const now = new Date().toISOString()
-      const existing = await db.user_settings.get(user.id)
-
-      const localRecord = {
-        ...(existing ?? {
-          id: crypto.randomUUID(),
+      if (!user) throw new Error('User not authenticated')
+      // Natural-key upsert on user_id; the server row keeps its id.
+      const row = await upsertRow<Record<string, unknown>>(
+        'user_settings',
+        {
+          ...updates,
           user_id: user.id,
-        }),
-        ...updates,
-        user_id: user.id,
-        updated_at: now,
-      } as UserSettingsRow
-
-      // When existing is absent locally, omit random id in server patch so
-      // Postgres ON CONFLICT (user_id) preserves the server row's id if one exists.
-      const serverPatch: Record<string, unknown> = existing?.id
-        ? { ...localRecord }
-        : { ...updates, user_id: user.id, updated_at: now }
-
-      await db.transaction('rw', [db.user_settings, db.outbox], async () => {
-        await db.user_settings.put(localRecord as Parameters<typeof db.user_settings.put>[0])
-        await enqueueOutboxItem(
-          db,
-          'user_settings',
-          existing ? 'update' : 'insert',
-          user.id,
-          serverPatch,
-          existing?.updated_at || null
-        )
-      })
-
-      return localRecord
+          deleted_at: null,
+          updated_at: new Date().toISOString(),
+        },
+        'user_id',
+      )
+      return row as unknown as UserSettingsRow
     },
     onSuccess: (data) => {
       if (data && user) {

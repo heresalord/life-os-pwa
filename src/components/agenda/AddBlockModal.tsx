@@ -1,20 +1,15 @@
-import React, { useState, useEffect } from 'react'
+import React, { useId, useState, useEffect } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Plus, X, Trash2, Clock, RotateCcw } from 'lucide-react'
 import { useAgendaMutations } from '../../hooks/useAgendaMutations'
-import type { AgendaBlock } from '../../db/schema'
+import type { AgendaBlock } from '../../types/models'
 import clsx from 'clsx'
 import { haptic } from '../../lib/haptic'
+import { useTranslation } from '../../i18n'
+import { ConfirmDialog } from '../ConfirmDialog'
 
-const DAYS_OF_WEEK = [
-  { label: 'M', full: 'Monday', dayIndex: 1 },
-  { label: 'T', full: 'Tuesday', dayIndex: 2 },
-  { label: 'W', full: 'Wednesday', dayIndex: 3 },
-  { label: 'T', full: 'Thursday', dayIndex: 4 },
-  { label: 'F', full: 'Friday', dayIndex: 5 },
-  { label: 'S', full: 'Saturday', dayIndex: 6 },
-  { label: 'S', full: 'Sunday', dayIndex: 0 },
-]
+// Monday-first order; labels are localized at render time (2024-01-07 was a Sunday).
+const DAYS_OF_WEEK = [1, 2, 3, 4, 5, 6, 0]
 
 export type RecurrenceType = 'none' | 'daily' | 'weekdays' | 'weekly' | 'monthly'
 
@@ -33,6 +28,9 @@ export function BlockModal({
   onOpenChange: controlledOnOpenChange,
   trigger
 }: BlockModalProps) {
+  const { t, formatDate } = useTranslation()
+  const uid = useId()
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
   const [internalOpen, setInternalOpen] = useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -154,16 +152,20 @@ export function BlockModal({
     setOpen(false)
   }
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!block) return
-    if (window.confirm(isVirtual ? 'Delete this repeating time block series?' : 'Delete this time block?')) {
-      haptic('medium')
-      await deleteBlock.mutateAsync(block.id)
-      setOpen(false)
-    }
+    setConfirmDeleteOpen(true)
   }
 
-  const dayNameOnCurrentDate = new Date(date + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long' })
+  const confirmDelete = async () => {
+    if (!block) return
+    haptic('medium')
+    await deleteBlock.mutateAsync(block.id)
+    setConfirmDeleteOpen(false)
+    setOpen(false)
+  }
+
+  const dayNameOnCurrentDate = formatDate(new Date(date + 'T12:00:00'), { weekday: 'long' })
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -171,8 +173,8 @@ export function BlockModal({
         <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
       ) : !isControlled ? (
         <Dialog.Trigger asChild>
-          <button className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-xl text-text-secondary hover:text-text hover:border-text-muted transition-colors text-sm font-medium">
-            <Plus size={18} /> Schedule Block
+          <button aria-label={t('core.agenda.schedule_block')} className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-xl text-text-secondary hover:text-text hover:border-text-muted transition-colors text-sm font-medium">
+            <Plus size={18} /> {t('core.agenda.schedule_block')}
           </button>
         </Dialog.Trigger>
       ) : null}
@@ -191,10 +193,10 @@ export function BlockModal({
                 <Clock size={16} />
               </div>
               <Dialog.Title className="text-base font-semibold text-text">
-                {isEditing ? 'Edit Time Block' : 'New Time Block'}
+                {isEditing ? t('core.agenda.edit_block') : t('core.agenda.new_block')}
               </Dialog.Title>
             </div>
-            <Dialog.Close className="w-8 h-8 rounded-full flex items-center justify-center text-text-muted hover:text-text hover:bg-surface-2 transition-colors">
+            <Dialog.Close aria-label={t('common.close')} className="w-11 h-11 rounded-full flex items-center justify-center text-text-muted hover:text-text hover:bg-surface-2 transition-colors focus-visible:outline-2 focus-visible:outline-accent">
               <X size={18} />
             </Dialog.Close>
           </div>
@@ -202,33 +204,35 @@ export function BlockModal({
           {isVirtual && (
             <div className="mb-4 p-2.5 rounded-xl bg-accent/10 border border-accent/20 text-xs text-accent flex items-center gap-2">
               <RotateCcw size={14} className="shrink-0" />
-              <span>Editing this instance will update the entire repeating block series.</span>
+              <span>{t('core.agenda.series_notice')}</span>
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Description */}
             <div>
-              <label className="block text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">
-                Title / Activity
+              <label htmlFor="block-title" className="block text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">
+                {t('core.agenda.block_title')}
               </label>
               <input
+                id="block-title"
                 autoFocus
                 required
                 value={description}
                 onChange={e => setDescription(e.target.value)}
-                placeholder="e.g. Deep Work, Team Sync, Gym…"
-                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2.5 text-sm text-text focus:outline-none transition-all font-medium"
+                placeholder={t('core.agenda.block_placeholder')}
+                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2.5 text-sm text-text transition-all font-medium"
               />
             </div>
 
             {/* All Day Toggle */}
             <div className="flex items-center justify-between bg-surface-2/60 p-3 rounded-xl border border-border/50">
-              <span className="text-xs font-semibold text-text">All Day Event</span>
+              <span className="text-xs font-semibold text-text">{t('core.agenda.all_day_event_toggle')}</span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={allDay}
+                aria-label={t('core.agenda.all_day_event_toggle')}
                 onClick={() => {
                   haptic('light')
                   setAllDay(v => !v)
@@ -251,57 +255,60 @@ export function BlockModal({
             {!allDay && (
               <div className="grid grid-cols-2 gap-3 animate-in fade-in duration-150">
                 <div>
-                  <label className="block text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">
-                    Start
+                  <label htmlFor="block-start" className="block text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">
+                    {t('core.agenda.start')}
                   </label>
                   <input
+                    id="block-start"
                     type="time"
                     required={!allDay}
                     value={startTime}
                     onChange={e => setStartTime(e.target.value)}
-                    className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm font-semibold text-text focus:outline-none transition-all"
+                    className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm font-semibold text-text transition-all"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">
-                    End
+                  <label htmlFor="block-end" className="block text-xs font-semibold text-text-muted mb-1.5 uppercase tracking-wider">
+                    {t('core.agenda.end')}
                   </label>
                   <input
+                    id="block-end"
                     type="time"
                     required={!allDay}
                     value={endTime}
                     onChange={e => setEndTime(e.target.value)}
                     min={startTime}
-                    className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm font-semibold text-text focus:outline-none transition-all"
+                    className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm font-semibold text-text transition-all"
                   />
                 </div>
               </div>
             )}
 
             {!allDay && startTime >= endTime && (
-              <p className="text-xs text-danger font-medium">End time must be after start time.</p>
+              <p role="alert" className="text-xs text-danger font-medium">{t('tasks.time_error_end')}</p>
             )}
 
             {/* Google Calendar-Style Recurrence Section */}
             <div className="space-y-3 pt-2 border-t border-border/40">
               <div className="flex items-center justify-between">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-text">
+                <label htmlFor="block-repeat" className="flex items-center gap-1.5 text-xs font-semibold text-text">
                   <RotateCcw size={13} className="text-accent" />
-                  <span>Repeat</span>
+                  <span>{t('core.agenda.repeat')}</span>
                 </label>
                 <select
+                  id="block-repeat"
                   value={repeatType}
                   onChange={e => {
                     haptic('light')
                     setRepeatType(e.target.value as RecurrenceType)
                   }}
-                  className="bg-surface-2 border border-border rounded-xl px-3 py-1.5 text-xs font-semibold text-text focus:outline-none focus:border-accent cursor-pointer"
+                  className="bg-surface-2 border border-border rounded-xl px-3 py-1.5 text-xs font-semibold text-text focus:border-accent cursor-pointer"
                 >
-                  <option value="none">Does not repeat</option>
-                  <option value="daily">Every day</option>
-                  <option value="weekdays">Every weekday (Mon–Fri)</option>
-                  <option value="weekly">Every week…</option>
-                  <option value="monthly">Every month</option>
+                  <option value="none">{t('core.agenda.repeat_none')}</option>
+                  <option value="daily">{t('core.agenda.repeat_daily')}</option>
+                  <option value="weekdays">{t('core.agenda.repeat_weekdays')}</option>
+                  <option value="weekly">{t('core.agenda.repeat_weekly')}</option>
+                  <option value="monthly">{t('core.agenda.repeat_monthly')}</option>
                 </select>
               </div>
 
@@ -309,8 +316,8 @@ export function BlockModal({
               {repeatType === 'weekly' && (
                 <div className="space-y-2 p-3 bg-surface-2/40 border border-border/50 rounded-xl animate-in fade-in duration-200">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-text-muted uppercase tracking-wider">
-                      Repeat on
+                    <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">
+                      {t('core.agenda.repeat_on')}
                     </span>
                     <button
                       type="button"
@@ -318,21 +325,25 @@ export function BlockModal({
                         const targetDay = new Date(date + 'T12:00:00').getDay()
                         setSelectedDays([targetDay])
                       }}
-                      className="text-[11px] text-accent hover:underline cursor-pointer"
+                      className="text-xs text-accent hover:underline cursor-pointer"
                     >
-                      Every {dayNameOnCurrentDate}
+                      {t('core.agenda.every_weekday', { weekday: dayNameOnCurrentDate })}
                     </button>
                   </div>
                   
                   {/* Days of week chips */}
                   <div className="grid grid-cols-7 gap-1">
-                    {DAYS_OF_WEEK.map(({ label, full, dayIndex }) => {
+                    {DAYS_OF_WEEK.map(dayIndex => {
                       const isSelected = selectedDays.includes(dayIndex)
+                      const full = formatDate(new Date(2024, 0, 7 + dayIndex), { weekday: 'long', timeZone: 'UTC' })
+                      const label = formatDate(new Date(2024, 0, 7 + dayIndex), { weekday: 'narrow', timeZone: 'UTC' })
                       return (
                         <button
                           key={dayIndex}
                           type="button"
                           title={full}
+                          aria-label={full}
+                          aria-pressed={isSelected}
                           onClick={() => toggleDay(dayIndex)}
                           className={clsx(
                             'h-9 rounded-lg text-xs font-bold transition-all flex items-center justify-center cursor-pointer',
@@ -352,8 +363,8 @@ export function BlockModal({
               {/* Optional End Date for repeating events */}
               {repeatType !== 'none' && (
                 <div className="flex items-center justify-between gap-2 pt-1 text-xs">
-                  <label className="flex items-center gap-2 cursor-pointer select-none text-text-secondary">
-                    <input
+                  <label htmlFor={`${uid}-ends-on-date`} className="flex items-center gap-2 cursor-pointer select-none text-text-secondary">
+                    <input id={`${uid}-ends-on-date`}
                       type="checkbox"
                       checked={hasEndDate}
                       onChange={e => {
@@ -364,7 +375,7 @@ export function BlockModal({
                       }}
                       className="rounded border-border text-accent focus:ring-accent w-3.5 h-3.5"
                     />
-                    <span>Ends on date</span>
+                    <span>{t('core.agenda.ends_on_date')}</span>
                   </label>
                   {hasEndDate && (
                     <input
@@ -372,7 +383,7 @@ export function BlockModal({
                       value={endDate}
                       min={date}
                       onChange={e => setEndDate(e.target.value)}
-                      className="bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-text focus:outline-none focus:border-accent"
+                      className="bg-surface-2 border border-border rounded-lg px-2 py-1 text-xs text-text focus:border-accent"
                     />
                   )}
                 </div>
@@ -387,7 +398,7 @@ export function BlockModal({
                   onClick={handleDelete}
                   disabled={deleteBlock.isPending}
                   className="p-3 text-danger bg-danger/10 hover:bg-danger/20 rounded-xl transition-colors shrink-0 cursor-pointer"
-                  title="Delete Block"
+                  aria-label={t('core.agenda.delete_block')} title={t('core.agenda.delete_block')}
                 >
                   <Trash2 size={18} />
                 </button>
@@ -398,15 +409,24 @@ export function BlockModal({
                 className="flex-1 bg-accent text-bg font-semibold rounded-xl py-3 hover:bg-accent/90 transition-colors disabled:opacity-50 text-sm shadow-xs cursor-pointer active:scale-[0.99]"
               >
                 {addBlock.isPending || updateBlock.isPending
-                  ? 'Saving…'
+                  ? t('core.common.saving')
                   : isEditing
-                  ? 'Save Changes'
-                  : 'Schedule Block'}
+                  ? t('core.common.save_changes')
+                  : t('core.agenda.schedule_block')}
               </button>
             </div>
           </form>
         </Dialog.Content>
       </Dialog.Portal>
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={isVirtual ? t('core.agenda.delete_series_confirm') : t('core.agenda.delete_block_confirm')}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </Dialog.Root>
   )
 }

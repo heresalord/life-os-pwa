@@ -18,10 +18,13 @@ import { useProjectMutations } from '../../hooks/useProjectMutations'
 import { useTaskMutations } from '../../hooks/useTaskMutations'
 import { useGoalMutations } from '../../hooks/useGoalMutations'
 import { useAuth } from '../../hooks/useAuth'
-import { useDb } from '../../db/DbContext'
+import { selectRows, table, throwIfError } from '../../lib/online'
+import type { Goal, Task } from '../../types/models'
 import { GoalItem } from '../../components/goals/GoalItem'
 import { ShareModal } from '../../components/dashboard/ShareModal'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 
 const PRESET_COLORS = [
   { name: 'Red', hex: '#ef4444', text: 'text-red-500', bg: 'bg-red-500/10' },
@@ -35,7 +38,13 @@ const PRESET_COLORS = [
 ]
 
 export function ProjectDetailPage() {
-  const db = useDb()
+  const { t, formatPercent, formatDate } = useTranslation()
+  const [confirm, setConfirm] = useState<
+    | { kind: 'project' }
+    | { kind: 'task'; taskId: string; title: string }
+    | { kind: 'unlink'; goalId: string }
+    | null
+  >(null)
   const { id = '' } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -47,22 +56,36 @@ export function ProjectDetailPage() {
 
   // Fetch linked tasks and goals
   const { data: linkedTasks = [], isLoading: tasksLoading } = useQuery({
-    queryKey: ['project-tasks', id],
-    queryFn: () => db.tasks.where('project_id').equals(id).toArray(),
-    enabled: !!id
+    queryKey: ['project-tasks', id, user?.id],
+    queryFn: async () => {
+      const { data, error } = await table('tasks')
+        .select('*')
+        .eq('project_id', id)
+        .is('deleted_at', null)
+      throwIfError(error)
+      return (data ?? []) as Task[]
+    },
+    enabled: !!id && !!user
   })
 
   const { data: linkedGoals = [], isLoading: goalsLoading } = useQuery({
-    queryKey: ['project-goals', id],
-    queryFn: () => db.goals.where('project_id').equals(id).toArray(),
-    enabled: !!id
+    queryKey: ['project-goals', id, user?.id],
+    queryFn: async () => {
+      const { data, error } = await table('goals')
+        .select('*')
+        .eq('project_id', id)
+        .is('deleted_at', null)
+      throwIfError(error)
+      return (data ?? []) as Goal[]
+    },
+    enabled: !!id && !!user
   })
 
   // Fetch other active unlinked goals to support linking
   const { data: unlinkedGoals = [] } = useQuery({
     queryKey: ['unlinked-goals', user?.id],
     queryFn: async () => {
-      const active = await db.goals.where('state').equals('active').toArray()
+      const active = await selectRows<Goal>('goals', user!.id, q => q.eq('state', 'active'))
       return active.filter(g => g.project_id !== id)
     },
     enabled: !!user
@@ -113,12 +136,7 @@ export function ProjectDetailPage() {
     setIsEditing(false)
   }
 
-  const handleDeleteProject = async () => {
-    if (window.confirm('Delete this project permanently? This will unlink its tasks and goals.')) {
-      await deleteProject.mutateAsync(id)
-      navigate('/projects')
-    }
-  }
+  const handleDeleteProject = () => setConfirm({ kind: 'project' })
 
   // Quick Task Add Handler
   const handleQuickAddTask = async (e: React.FormEvent) => {
@@ -150,12 +168,7 @@ export function ProjectDetailPage() {
     qc.invalidateQueries({ queryKey: ['project-tasks', id] })
   }
 
-  const handleDeleteTask = async (taskId: string) => {
-    if (window.confirm('Delete this task?')) {
-      await deleteTask.mutateAsync(taskId)
-      qc.invalidateQueries({ queryKey: ['project-tasks', id] })
-    }
-  }
+  const handleDeleteTask = (taskId: string, title: string) => setConfirm({ kind: 'task', taskId, title })
 
   // Goal linking handler
   const handleLinkGoal = async () => {
@@ -170,15 +183,22 @@ export function ProjectDetailPage() {
     qc.invalidateQueries({ queryKey: ['unlinked-goals', user?.id] })
   }
 
-  const handleUnlinkGoal = async (goalId: string) => {
-    if (window.confirm('Unlink this goal from this project?')) {
-      await updateGoal.mutateAsync({
-        id: goalId,
-        updates: { project_id: null }
-      })
+  const handleUnlinkGoal = (goalId: string) => setConfirm({ kind: 'unlink', goalId })
+
+  const runConfirm = async () => {
+    if (!confirm) return
+    if (confirm.kind === 'project') {
+      await deleteProject.mutateAsync(id)
+      navigate('/projects')
+    } else if (confirm.kind === 'task') {
+      await deleteTask.mutateAsync(confirm.taskId)
+      qc.invalidateQueries({ queryKey: ['project-tasks', id] })
+    } else {
+      await updateGoal.mutateAsync({ id: confirm.goalId, updates: { project_id: null } })
       qc.invalidateQueries({ queryKey: ['project-goals', id] })
       qc.invalidateQueries({ queryKey: ['unlinked-goals', user?.id] })
     }
+    setConfirm(null)
   }
 
   const progress = useMemo(() => {
@@ -205,12 +225,12 @@ export function ProjectDetailPage() {
   if (!project) {
     return (
       <div className="p-8 text-center bg-surface border border-border rounded-2xl space-y-4">
-        <p className="text-text-secondary text-sm">Project not found or was deleted.</p>
+        <p className="text-text-secondary text-sm">{t('domains.projects.notFound')}</p>
         <button
           onClick={() => navigate('/projects')}
           className="px-4 py-2 bg-accent text-bg font-medium rounded-xl text-xs"
         >
-          Back to Projects
+          {t('domains.projects.backToProjects')}
         </button>
       </div>
     )
@@ -224,7 +244,7 @@ export function ProjectDetailPage() {
           onClick={() => navigate('/projects')}
           className="flex items-center gap-2 text-xs text-text-secondary hover:text-text font-medium py-2 px-3 bg-surface border border-border rounded-xl transition-colors shadow-sm animate-in fade-in duration-200"
         >
-          <ChevronLeft size={14} /> Back to Projects
+          <ChevronLeft size={14} /> {t('domains.projects.backToProjects')}
         </button>
 
         <div className="flex gap-2">
@@ -234,19 +254,21 @@ export function ProjectDetailPage() {
                 onClick={() => setShareModalOpen(true)}
                 className="flex items-center gap-1 text-xs text-text-secondary hover:text-text bg-surface border border-border px-3 py-2 rounded-xl transition-colors shadow-sm"
               >
-                <Share2 size={13} /> Share Project
+                <Share2 size={13} /> {t('domains.projects.shareProject')}
               </button>
               <button
                 onClick={startEditing}
+                aria-label={t('domains.projects.editProject')}
                 className="flex items-center gap-1 text-xs text-text-secondary hover:text-text bg-surface border border-border px-3 py-2 rounded-xl transition-colors shadow-sm"
               >
-                <Edit2 size={13} /> Edit Project
+                <Edit2 size={13} /> {t('domains.projects.editProject')}
               </button>
               <button
                 onClick={handleDeleteProject}
+                aria-label={t('common.delete')}
                 className="flex items-center gap-1 text-xs text-danger bg-danger/10 hover:bg-danger/20 border border-danger/20 px-3 py-2 rounded-xl transition-colors shadow-sm"
               >
-                <Trash2 size={13} /> Delete
+                <Trash2 size={13} /> {t('common.delete')}
               </button>
             </>
           )}
@@ -262,16 +284,16 @@ export function ProjectDetailPage() {
           />
 
           <div className="flex flex-wrap gap-2 items-center">
-            <span className="text-[10px] font-bold text-text-secondary bg-surface-2 border border-border/80 px-3 py-0.5 rounded-full uppercase tracking-wider">
-              Project Area
+            <span className="text-xs font-bold text-text-secondary bg-surface-2 border border-border/80 px-3 py-0.5 rounded-full uppercase tracking-wider">
+              {t('domains.projects.projectArea')}
             </span>
             {project.archived && (
-              <span className="text-[10px] font-bold bg-muted border border-border text-text-muted px-3 py-0.5 rounded-full uppercase tracking-wider">
-                Archived
+              <span className="text-xs font-bold bg-muted border border-border text-text-muted px-3 py-0.5 rounded-full uppercase tracking-wider">
+                {t('domains.projects.archived')}
               </span>
             )}
-            <span className="text-[10px] font-bold bg-accent/10 border border-accent/20 text-accent px-3 py-0.5 rounded-full uppercase tracking-wider ml-auto">
-              {progress}% Done
+            <span className="text-xs font-bold bg-accent/10 border border-accent/20 text-accent px-3 py-0.5 rounded-full uppercase tracking-wider ml-auto">
+              {t('domains.projects.percentDone', { percent: formatPercent(progress / 100) })}
             </span>
           </div>
 
@@ -286,7 +308,9 @@ export function ProjectDetailPage() {
 
           {/* Overall progress bar */}
           <div className="space-y-2 pt-2">
-            <div className="w-full bg-surface-2 rounded-full h-2 overflow-hidden border border-border/50">
+            <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}
+              aria-label={t('domains.projects.progressLabel', { name: project.name, percent: formatPercent(progress / 100) })}
+              className="w-full bg-surface-2 rounded-full h-2 overflow-hidden border border-border/50">
               <div
                 className="h-full rounded-full transition-all duration-500"
                 style={{
@@ -300,41 +324,46 @@ export function ProjectDetailPage() {
       ) : (
         /* Edit Project Card */
         <div className="bg-surface border border-accent/25 rounded-2xl p-5 shadow-md space-y-4">
-          <h3 className="text-sm font-semibold text-text">Editing Project Info</h3>
+          <h3 className="text-sm font-semibold text-text">{t('domains.projects.editingProject')}</h3>
 
           <div className="space-y-4">
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-1">Project Name</label>
+              <label htmlFor="project-edit-name" className="block text-xs font-bold text-text-secondary uppercase tracking-wider mb-1">{t('domains.projects.projectName')}</label>
               <input
+                id="project-edit-name"
                 type="text"
                 value={editName}
                 onChange={e => setEditName(e.target.value)}
-                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm text-text focus:outline-none transition-colors"
+                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm text-text transition-colors"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-1">Description</label>
+              <label htmlFor="project-edit-description" className="block text-xs font-bold text-text-secondary uppercase tracking-wider mb-1">{t('domains.projects.description')}</label>
               <textarea
+                id="project-edit-description"
                 rows={3}
                 value={editDesc}
                 onChange={e => setEditDesc(e.target.value)}
-                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm text-text focus:outline-none transition-colors resize-none"
+                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm text-text transition-colors resize-none"
               />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Preset Colors */}
               <div>
-                <label className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-2">Theme Color</label>
-                <div className="flex flex-wrap gap-2">
+                <span id="project-edit-theme-color" className="block text-xs font-bold text-text-secondary uppercase tracking-wider mb-2">{t('domains.projects.themeColor')}</span>
+                <div role="group" aria-labelledby="project-edit-theme-color" className="flex flex-wrap gap-2">
                   {PRESET_COLORS.map(c => (
                     <button
                       key={c.hex}
                       type="button"
+                      aria-label={t(`domains.common.colors.${c.name.toLowerCase()}`, c.name)}
+                      aria-pressed={editColor === c.hex}
+                      title={t(`domains.common.colors.${c.name.toLowerCase()}`, c.name)}
                       onClick={() => setEditColor(c.hex)}
                       className={clsx(
-                        'w-6 h-6 rounded-full border transition-all',
+                        'w-11 h-11 rounded-full border transition-all',
                         editColor === c.hex
                           ? 'ring-2 ring-offset-2 ring-offset-bg ring-accent border-transparent scale-105'
                           : 'border-border opacity-80 hover:opacity-100'
@@ -355,7 +384,7 @@ export function ProjectDetailPage() {
                   className="rounded border-border bg-surface-2 text-accent focus:ring-accent"
                 />
                 <label htmlFor="editArchived" className="text-xs font-semibold text-text cursor-pointer select-none">
-                  Archive this project
+                  {t('domains.projects.archiveThis')}
                 </label>
               </div>
             </div>
@@ -368,14 +397,14 @@ export function ProjectDetailPage() {
                 disabled={updateProject.isPending}
                 className="flex-1 bg-accent text-bg font-semibold rounded-xl py-2 hover:bg-accent-dim text-xs transition-colors shadow-sm"
               >
-                <Save size={13} className="inline mr-1" /> Save Changes
+                <Save size={13} className="inline mr-1" /> {t('domains.projects.saveChanges')}
               </button>
               <button
                 type="button"
                 onClick={() => setIsEditing(false)}
                 className="px-4 py-2 border border-border rounded-xl text-text-secondary hover:text-text hover:bg-surface-2 text-xs transition-colors"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           </div>
@@ -386,18 +415,19 @@ export function ProjectDetailPage() {
       <div className="space-y-4">
         <div className="flex items-center justify-between border-b border-border/40 pb-2">
           <h3 className="text-sm font-bold text-text uppercase tracking-wider flex items-center gap-2">
-            <Target size={14} className={colorDef.text} /> Linked Goals ({linkedGoals.length})
+            <Target size={14} className={colorDef.text} /> {t('domains.projects.linkedGoals', { count: linkedGoals.length })}
           </h3>
 
           {/* Goal Link Selector */}
           {unlinkedGoals.length > 0 && (
             <div className="flex items-center gap-2 animate-in fade-in duration-200">
               <select
+                aria-label={t('domains.projects.chooseGoal')}
                 value={selectedGoalToLink}
                 onChange={e => setSelectedGoalToLink(e.target.value)}
-                className="bg-surface border border-border rounded-xl px-3 py-2 text-xs text-text focus:outline-none focus:border-accent cursor-pointer"
+                className="bg-surface border border-border rounded-xl px-3 py-2 text-xs text-text focus:border-accent cursor-pointer"
               >
-                <option value="">Choose Goal to Link...</option>
+                <option value="">{t('domains.projects.chooseGoal')}</option>
                 {unlinkedGoals.map(g => (
                   <option key={g.id} value={g.id}>
                     {g.name}
@@ -407,8 +437,8 @@ export function ProjectDetailPage() {
               <button
                 onClick={handleLinkGoal}
                 disabled={!selectedGoalToLink}
-                className="p-2 bg-accent hover:bg-accent-dim disabled:opacity-50 text-bg rounded-xl transition-all shadow-sm"
-                title="Link Goal"
+                className="p-2 min-w-11 min-h-11 flex items-center justify-center bg-accent hover:bg-accent-dim disabled:opacity-50 text-bg rounded-xl transition-all shadow-sm"
+                title={t('domains.projects.linkGoal')} aria-label={t('domains.projects.linkGoal')}
               >
                 <Plus size={14} />
               </button>
@@ -422,7 +452,7 @@ export function ProjectDetailPage() {
           </div>
         ) : linkedGoals.length === 0 ? (
           <div className="text-center p-6 bg-surface-2/30 border border-dashed border-border rounded-xl text-xs text-text-muted">
-            No goals linked yet. Link an existing active goal above, or add a project ID when creating a goal.
+            {t('domains.projects.noGoalsLinked')}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -431,8 +461,8 @@ export function ProjectDetailPage() {
                 <GoalItem goal={g} />
                 <button
                   onClick={() => handleUnlinkGoal(g.id)}
-                  className="absolute right-2 top-2 p-1 bg-surface border border-border rounded-lg text-text-muted hover:text-danger hover:border-danger/20 transition-all opacity-0 group-hover:opacity-100 shadow-sm"
-                  title="Unlink goal from project"
+                  className="absolute right-2 top-2 p-1 min-w-11 min-h-11 flex items-center justify-center bg-surface border border-border rounded-lg text-text-muted hover:text-danger hover:border-danger/20 transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 shadow-sm"
+                  title={t('domains.projects.unlinkGoal')} aria-label={t('domains.projects.unlinkGoal')}
                 >
                   <Trash size={12} />
                 </button>
@@ -446,7 +476,7 @@ export function ProjectDetailPage() {
       <div className="space-y-4">
         <div className="border-b border-border/40 pb-2">
           <h3 className="text-sm font-bold text-text uppercase tracking-wider flex items-center gap-2">
-            <CheckCircle2 size={14} className={colorDef.text} /> Project Tasks ({linkedTasks.length})
+            <CheckCircle2 size={14} className={colorDef.text} /> {t('domains.projects.projectTasks', { count: linkedTasks.length })}
           </h3>
         </div>
 
@@ -454,17 +484,18 @@ export function ProjectDetailPage() {
         <form onSubmit={handleQuickAddTask} className="flex gap-2">
           <input
             type="text"
-            placeholder="Add task to this project..."
+            placeholder={t('domains.projects.addTaskPlaceholder')} aria-label={t('domains.projects.addTaskPlaceholder')}
             value={newTaskTitle}
             onChange={e => setNewTaskTitle(e.target.value)}
-            className="flex-1 bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-xs text-text placeholder-text-muted focus:outline-none transition-colors"
+            className="flex-1 bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-xs text-text placeholder-text-muted transition-colors"
           />
           <button
             type="submit"
             disabled={!newTaskTitle.trim() || addTask.isPending}
+            aria-label={t('common.add')}
             className="px-4 bg-accent hover:bg-accent-dim disabled:opacity-50 text-bg rounded-xl font-semibold text-xs flex items-center gap-1 transition-all shadow-sm"
           >
-            <Plus size={14} /> Add
+            <Plus size={14} /> {t('common.add')}
           </button>
         </form>
 
@@ -474,7 +505,7 @@ export function ProjectDetailPage() {
           </div>
         ) : linkedTasks.length === 0 ? (
           <div className="text-center p-6 bg-surface-2/30 border border-dashed border-border rounded-xl text-xs text-text-muted">
-            No tasks linked to this project yet. Add a task above.
+            {t('domains.projects.noTasks')}
           </div>
         ) : (
           <div className="bg-surface border border-border rounded-2xl overflow-hidden divide-y divide-border/60">
@@ -486,6 +517,7 @@ export function ProjectDetailPage() {
                 <div className="flex items-center gap-3 min-w-0">
                   <input
                     type="checkbox"
+                    aria-label={t('domains.projects.toggleTask', { title: task.title })}
                     checked={task.completed}
                     onChange={e => handleToggleTask(task.id, e.target.checked)}
                     className="rounded border-border text-accent focus:ring-accent w-4 h-4 cursor-pointer"
@@ -500,8 +532,8 @@ export function ProjectDetailPage() {
                       {task.title}
                     </span>
                     {task.date && (
-                      <p className="text-[10px] text-text-secondary mt-0.5 flex items-center gap-1">
-                        <Calendar size={10} /> Date: {task.date}
+                      <p className="text-xs text-text-secondary mt-0.5 flex items-center gap-1">
+                        <Calendar size={10} /> {t('domains.projects.taskDate', { date: formatDate(new Date(task.date + 'T12:00:00')) })}
                       </p>
                     )}
                   </div>
@@ -511,7 +543,7 @@ export function ProjectDetailPage() {
                   {task.priority && (
                     <span
                       className={clsx(
-                        'text-[9px] font-bold px-2 py-0.5 rounded border uppercase tracking-wider',
+                        'text-xs font-bold px-2 py-0.5 rounded border uppercase tracking-wider',
                         task.priority === 1 ? 'border-danger/30 text-danger bg-danger/5'
                         : task.priority === 2 ? 'border-warning/30 text-warning bg-warning/5'
                         : 'border-border text-text-muted bg-surface-2'
@@ -521,9 +553,9 @@ export function ProjectDetailPage() {
                     </span>
                   )}
                   <button
-                    onClick={() => handleDeleteTask(task.id)}
-                    className="p-1 rounded text-text-muted hover:text-danger hover:bg-danger/5 opacity-0 group-hover:opacity-100 transition-all"
-                    title="Delete task"
+                    onClick={() => handleDeleteTask(task.id, task.title)}
+                    className="p-1 min-w-11 min-h-11 flex items-center justify-center rounded text-text-muted hover:text-danger hover:bg-danger/5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-all"
+                    title={t('domains.projects.deleteTask')} aria-label={t('domains.projects.deleteTask')}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -540,6 +572,22 @@ export function ProjectDetailPage() {
         itemType="project"
         itemId={project.id}
         itemName={project.name}
+      />
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={v => { if (!v) setConfirm(null) }}
+        title={t(confirm?.kind === 'task' ? 'domains.projects.deleteTaskQ' : confirm?.kind === 'unlink' ? 'domains.projects.unlinkGoalQ' : 'domains.projects.deleteProjectQ')}
+        description={
+          confirm?.kind === 'task'
+            ? t('domains.projects.deleteTaskBody', { title: confirm.title })
+            : confirm?.kind === 'unlink'
+              ? t('domains.projects.unlinkGoalBody')
+              : t('domains.projects.deleteProjectBody', { name: project.name })
+        }
+        confirmLabel={t(confirm?.kind === 'unlink' ? 'domains.projects.unlink' : 'common.delete')}
+        cancelLabel={t('common.cancel')}
+        danger={confirm?.kind !== 'unlink'}
+        onConfirm={runConfirm}
       />
     </div>
   )

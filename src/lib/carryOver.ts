@@ -1,66 +1,53 @@
-import type { LifeOSDatabase } from '../db'
-import { enqueueOutboxItem } from './sync'
+import { insertRowIfAbsent, selectRows } from './online'
+import { deterministicCarryOverId, planCarryOver, isCalendarDate } from './domainHelpers'
+import type { Task } from '../types/models'
 
+export { planCarryOver }
+
+/**
+ * Carry incomplete tasks forward to `toDate`, directly in Supabase.
+ *
+ * Deterministic IDs (user + source task + target date) make concurrent
+ * devices converge instead of duplicating, and insert-if-absent means an
+ * existing copy — completed, skipped, or soft-deleted — is never
+ * overwritten. Multi-day absence considers the whole intervening range,
+ * deduped by origin (see planCarryOver).
+ */
 export async function carryOverTasks(
-  db: LifeOSDatabase,
   userId: string,
   fromDate: string,
   toDate: string
-) {
-  const localTasks = await db.tasks
-    .where('date')
-    .equals(fromDate)
-    .filter(
-      t =>
-        !t.completed &&
-        !t.skipped &&
-        t.user_id === userId &&
-        !(t as { deleted_at?: string | null }).deleted_at
-    )
-    .toArray()
+): Promise<number> {
+  if (!isCalendarDate(fromDate) || !isCalendarDate(toDate) || toDate <= fromDate) return 0
 
-  if (localTasks.length === 0) return 0
+  const allTasks = await selectRows<Task>('tasks', userId, q =>
+    q.gte('date', fromDate).lte('date', toDate),
+    { includeDeleted: true },
+  )
+  const candidates = planCarryOver(allTasks, toDate)
+  if (candidates.length === 0) return 0
 
-  const existingToTasks = await db.tasks.where('date').equals(toDate).toArray()
   const now = new Date().toISOString()
-
   let carriedCount = 0
 
-  await db.transaction('rw', [db.tasks, db.outbox], async () => {
-    for (const task of localTasks) {
-      const alreadyCarried = existingToTasks.some(
-        t =>
-          t.title === task.title &&
-          (t.carried_from === task.date || t.carried_from === task.carried_from)
-      )
-      if (alreadyCarried) continue
-
-      const newTask = {
-        ...task,
-        id: crypto.randomUUID(),
-        user_id: userId,
-        date: toDate,
-        completed: false,
-        skipped: false,
-        completed_at: null,
-        skipped_at: null,
-        carried_from: task.carried_from || task.date,
-        created_at: now,
-        updated_at: now,
-      }
-
-      await db.tasks.add(newTask as Parameters<LifeOSDatabase['tasks']['add']>[0])
-      await enqueueOutboxItem(
-        db,
-        'tasks',
-        'insert',
-        newTask.id,
-        newTask as unknown as Record<string, unknown>,
-        null
-      )
-      carriedCount++
-    }
-  })
+  for (const task of candidates) {
+    const deterministicId = await deterministicCarryOverId(userId, task.id, toDate)
+    const { inserted } = await insertRowIfAbsent('tasks', {
+      ...task,
+      id: deterministicId,
+      user_id: userId,
+      date: toDate,
+      completed: false,
+      skipped: false,
+      completed_at: null,
+      skipped_at: null,
+      carried_from: task.carried_from || task.date,
+      deleted_at: null,
+      created_at: now,
+      updated_at: now,
+    } as unknown as Record<string, unknown>)
+    if (inserted) carriedCount++
+  }
 
   return carriedCount
 }

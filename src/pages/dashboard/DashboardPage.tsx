@@ -8,6 +8,8 @@ import {
   Plus,
   GripVertical,
   X,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Responsive, WidthProvider } from 'react-grid-layout/legacy'
@@ -55,21 +57,21 @@ export interface DashboardWidgetPref {
 
 const WIDGET_METADATA: {
   id: string
-  label: string
+  labelKey: string
   defaultSize: { w: number; h: number }
   minSize: { w: number; h: number }
 }[] = [
-  { id: 'year_progress',    label: 'Year Progress Bar',     defaultSize: { w: 12, h: 2 }, minSize: { w: 4, h: 2 } },
-  { id: 'daily_log_quick',  label: 'Daily Log Quick Entry', defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'tasks_today',      label: "Today's Focus Tasks",   defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'finance_snapshot', label: 'Finance Snapshot',      defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'goals_progress',   label: 'Goal Progress',         defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'habits_grid',      label: 'Habit Streak Grid',     defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'upcoming_blocks',  label: 'Upcoming Agenda',       defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'recent_notes',     label: 'Recent Notes',          defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
-  { id: 'quote_of_day',     label: 'Quote of the Day',      defaultSize: { w: 6,  h: 3 }, minSize: { w: 4, h: 2 } },
-  { id: 'wellbeing_heatmap',label: 'Wellbeing Heatmap',     defaultSize: { w: 12, h: 3 }, minSize: { w: 6, h: 3 } },
-  { id: 'inbox_quick',      label: 'Inbox Quick View',      defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'year_progress',    labelKey: 'daily.dashboard.widget_year_progress',     defaultSize: { w: 12, h: 2 }, minSize: { w: 4, h: 2 } },
+  { id: 'daily_log_quick',  labelKey: 'daily.dashboard.widget_daily_log_quick', defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'tasks_today',      labelKey: 'daily.dashboard.widget_tasks_today',   defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'finance_snapshot', labelKey: 'daily.dashboard.widget_finance_snapshot',      defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'goals_progress',   labelKey: 'daily.dashboard.widget_goals_progress',         defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'habits_grid',      labelKey: 'daily.dashboard.widget_habits_grid',     defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'upcoming_blocks',  labelKey: 'daily.dashboard.widget_upcoming_blocks',       defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'recent_notes',     labelKey: 'daily.dashboard.widget_recent_notes',          defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
+  { id: 'quote_of_day',     labelKey: 'daily.dashboard.widget_quote_of_day',      defaultSize: { w: 6,  h: 3 }, minSize: { w: 4, h: 2 } },
+  { id: 'wellbeing_heatmap',labelKey: 'daily.dashboard.widget_wellbeing_heatmap',     defaultSize: { w: 12, h: 3 }, minSize: { w: 6, h: 3 } },
+  { id: 'inbox_quick',      labelKey: 'daily.dashboard.widget_inbox_quick',      defaultSize: { w: 6,  h: 4 }, minSize: { w: 4, h: 3 } },
 ]
 
 const WIDGET_COMPONENTS: Record<string, React.ComponentType> = {
@@ -173,7 +175,7 @@ function WidgetSkeleton() {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function DashboardPage() {
-  const { t } = useTranslation()
+  const { t, formatNumber } = useTranslation()
   const { profile }                                            = useAuth()
   const { key: greetingKey, icon }                             = getGreeting()
   const greeting = t(greetingKey)
@@ -190,10 +192,10 @@ export function DashboardPage() {
   const totalTasksToday     = tasks.length
 
   const taskText = completedTasksToday === totalTasksToday && totalTasksToday > 0
-    ? 'All tasks done today 🎉'
+    ? t('daily.dashboard.all_tasks_done')
     : totalTasksToday > 0
-      ? `${completedTasksToday} of ${totalTasksToday} tasks done`
-      : 'No tasks for today'
+      ? t('daily.dashboard.tasks_done', { completed: formatNumber(completedTasksToday), total: formatNumber(totalTasksToday) })
+      : t('daily.dashboard.no_tasks_today')
 
   const [widgetPrefs, setWidgetPrefs] = useState<DashboardWidgetPref[]>([])
   const [isEditing,   setIsEditing]   = useState(false)
@@ -303,6 +305,27 @@ export function DashboardPage() {
     saveLayout(widgetPrefs.map(w => w.id === id ? { ...w, visible: false } : w))
   }, [widgetPrefs, saveLayout])
 
+  // Keyboard-visible alternative to drag reordering: swap order and grid
+  // position with the neighbouring visible widget.
+  const handleMoveWidget = useCallback((id: string, direction: -1 | 1) => {
+    haptic('light')
+    const visible = [...widgetPrefs].filter(w => w.visible).sort((a, b) => a.order - b.order)
+    const index = visible.findIndex(w => w.id === id)
+    const neighbour = visible[index + direction]
+    if (index === -1 || !neighbour) return
+    const current = visible[index]
+    saveLayout(widgetPrefs.map(w => {
+      if (w.id === current.id) return { ...w, order: neighbour.order, x: neighbour.x, y: neighbour.y }
+      if (w.id === neighbour.id) return { ...w, order: current.order, x: current.x, y: current.y }
+      return w
+    }))
+  }, [widgetPrefs, saveLayout])
+
+  const widgetLabel = useCallback(
+    (id: string) => t(WIDGET_METADATA.find(m => m.id === id)?.labelKey ?? id),
+    [t],
+  )
+
   const handleAddWidget = useCallback((id: string) => {
     haptic('light')
     const visibleCount = widgetPrefs.filter(w => w.visible).length
@@ -340,7 +363,7 @@ export function DashboardPage() {
   }))
 
   return (
-    <div className={`space-y-4 ${isEditing ? 'is-editing' : ''}`}>
+    <div className={`space-y-3 ${isEditing ? 'is-editing' : ''}`}>
       {/* Weekly Recap modal — self-determines visibility */}
       <WeeklyRecapModal />
 
@@ -349,9 +372,9 @@ export function DashboardPage() {
       <ConfirmDialog
         open={showResetConfirm}
         onOpenChange={setShowResetConfirm}
-        title="Reset layout?"
-        description="This puts every widget back to its default position and size. Your data isn't affected."
-        confirmLabel="Reset layout"
+        title={t('daily.dashboard.reset_title')}
+        description={t('daily.dashboard.reset_description')}
+        confirmLabel={t('daily.dashboard.reset_confirm')}
         onConfirm={handleResetDefault}
       />
       <style>{`
@@ -366,61 +389,62 @@ export function DashboardPage() {
       `}</style>
 
       {/* Hero Header */}
-      <header className="flex items-end justify-between gap-3 pt-1">
+      <header className="flex flex-wrap items-end justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-sm text-text-secondary font-body flex items-center gap-2">
+          <p className="text-[13px] text-text-secondary font-body flex items-center gap-1.5">
             {icon} {greeting}
           </p>
-          <h1 className="font-display text-3xl font-bold text-text tracking-tight mt-0.5">
-            {profile?.display_name ?? 'You'}
+          <h1 className="font-display text-[28px] leading-tight font-bold text-text tracking-tight mt-0.5">
+            {profile?.display_name ?? t('daily.dashboard.you')}
           </h1>
           <p className="text-xs text-text-muted mt-1">{taskText}</p>
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {isEditing ? (
             <>
               {hiddenWidgets.length > 0 && (
                 <button
                   onClick={() => setShowAddMenu(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-accent/10 border border-accent/20 text-accent text-xs font-semibold rounded-xl hover:bg-accent/20 transition-all shadow-sm"
+                  className="flex items-center gap-2 px-4 py-2 min-h-11 bg-accent/10 border border-accent/20 text-accent text-xs font-semibold rounded-xl hover:bg-accent/20 transition-all shadow-sm"
                 >
-                  <Plus size={14} /> Add Widget
+                  <Plus size={14} aria-hidden="true" /> {t('dashboard.add_widget')}
                 </button>
               )}
               <button
                 onClick={() => setShowResetConfirm(true)}
-                className="p-2 bg-surface-2 border border-border text-text-secondary hover:text-text rounded-xl shadow-sm transition-all"
-                title="Reset layout to default"
+                className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface-2 border border-border text-text-secondary hover:text-text rounded-xl shadow-sm transition-all"
+                title={t('daily.dashboard.reset_tooltip')}
+                aria-label={t('daily.dashboard.reset_tooltip')}
               >
                 <RotateCcw size={14} />
               </button>
               <button
                 onClick={() => { haptic('light'); setIsEditing(false) }}
-                className="flex items-center gap-1 px-4 py-2 bg-success text-bg text-xs font-bold rounded-xl hover:bg-success/90 shadow-sm transition-all"
+                className="flex items-center gap-1 px-4 py-2 min-h-11 bg-success text-bg text-xs font-bold rounded-xl hover:bg-success/90 shadow-sm transition-all"
               >
-                <Check size={14} /> Done
+                <Check size={14} aria-hidden="true" /> {t('common.done')}
               </button>
             </>
           ) : (
             <button
               onClick={() => { haptic('light'); setIsEditing(true) }}
-              className="flex items-center gap-1 px-4 py-2 bg-surface border border-border text-text-secondary hover:text-text text-xs font-semibold rounded-xl hover:bg-surface-2 transition-all shadow-sm"
+              className="flex items-center gap-1.5 h-9 px-3 bg-surface border border-border text-text-secondary hover:text-text text-xs font-semibold rounded-full hover:bg-surface-2 transition-all shadow-sm"
             >
-              <Edit2 size={13} /> Edit Layout
+              <Edit2 size={13} aria-hidden="true" /> {t('dashboard.edit_layout')}
             </button>
           )}
         </div>
       </header>
 
       {/* Year Progress — always anchored at top */}
-      <div className="mb-4">
+      <div className="">
         <YearProgressWidget />
       </div>
 
       {/* Grid */}
       {settingsLoading || widgetPrefs.length === 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {Array.from({ length: 6 }).map((_, i) => <WidgetSkeleton key={i} />)}
         </div>
       ) : isMobile ? (
@@ -428,7 +452,7 @@ export function DashboardPage() {
           <DragDropContext onDragEnd={handleDragEndMobile}>
             <Droppable droppableId="mobile-widgets">
               {(provided) => (
-                <div ref={provided.innerRef} {...provided.droppableProps} className="space-y-4">
+                <div ref={provided.innerRef} {...provided.droppableProps} className="space-y-3">
                   {gridWidgets.map((pref, index) => {
                     const Component = WIDGET_COMPONENTS[pref.id]
                     if (!Component) return null
@@ -441,17 +465,35 @@ export function DashboardPage() {
                             className={`relative bg-surface rounded-2xl border border-border transition-shadow ${snapshot.isDragging ? 'shadow-2xl ring-1 ring-accent/30 scale-[1.01]' : 'shadow-sm'}`}
                           >
                             <div className="absolute top-2.5 right-2.5 flex items-center gap-2 z-50">
+                              <button
+                                onClick={() => handleMoveWidget(pref.id, -1)}
+                                disabled={index === 0}
+                                aria-label={t('daily.dashboard.move_earlier', { name: widgetLabel(pref.id) })}
+                                className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface-2 border border-border text-text-muted hover:text-text rounded-lg transition-colors disabled:opacity-40"
+                              >
+                                <ChevronUp size={14} aria-hidden="true" />
+                              </button>
+                              <button
+                                onClick={() => handleMoveWidget(pref.id, 1)}
+                                disabled={index === gridWidgets.length - 1}
+                                aria-label={t('daily.dashboard.move_later', { name: widgetLabel(pref.id) })}
+                                className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface-2 border border-border text-text-muted hover:text-text rounded-lg transition-colors disabled:opacity-40"
+                              >
+                                <ChevronDown size={14} aria-hidden="true" />
+                              </button>
                               <div
                                 {...drag.dragHandleProps}
-                                className="p-2 bg-surface-2 border border-border text-text-muted hover:text-text rounded-lg cursor-grab active:cursor-grabbing"
+                                aria-label={t('daily.dashboard.drag_widget', { name: widgetLabel(pref.id) })}
+                                className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface-2 border border-border text-text-muted hover:text-text rounded-lg cursor-grab active:cursor-grabbing"
                               >
-                                <GripVertical size={14} />
+                                <GripVertical size={14} aria-hidden="true" />
                               </div>
                               <button
                                 onClick={() => handleRemoveWidget(pref.id)}
-                                className="p-2 bg-surface-2 border border-border text-danger hover:bg-danger/10 rounded-lg transition-colors"
+                                aria-label={t('daily.dashboard.remove_named_widget', { name: widgetLabel(pref.id) })}
+                                className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface-2 border border-border text-danger hover:bg-danger/10 rounded-lg transition-colors"
                               >
-                                <X size={14} />
+                                <X size={14} aria-hidden="true" />
                               </button>
                             </div>
                             <div className="pointer-events-none opacity-70 select-none">
@@ -468,7 +510,7 @@ export function DashboardPage() {
             </Droppable>
           </DragDropContext>
         ) : (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3">
             {gridWidgets.map(pref => {
               const Component = WIDGET_COMPONENTS[pref.id]
               if (!Component) return null
@@ -482,8 +524,8 @@ export function DashboardPage() {
                 </div>
               )
             })}
-            <p className="text-center text-[10px] text-text-muted opacity-60 pb-2">
-              Long-press any widget to reorder
+            <p className="text-center text-xs text-text-muted opacity-60 pb-2">
+              {t('dashboard.long_press_tip')}
             </p>
           </div>
         )
@@ -503,7 +545,7 @@ export function DashboardPage() {
             onResizeStop={handleLayoutCommit}
             className="layout"
           >
-            {gridWidgets.map(pref => {
+            {gridWidgets.map((pref, index) => {
               const Component = WIDGET_COMPONENTS[pref.id]
               if (!Component) return null
               return (
@@ -516,15 +558,32 @@ export function DashboardPage() {
                     <>
                       <div className="absolute inset-0 bg-bg/5 cursor-move z-40 rounded-2xl" />
                       <div className="absolute top-2 right-2 flex items-center gap-2 z-50 animate-in fade-in duration-150">
-                        <div className="widget-drag-handle p-2 bg-surface border border-border text-text-muted hover:text-text rounded-lg cursor-grab active:cursor-grabbing shadow-sm pointer-events-auto">
-                          <GripVertical size={13} />
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleMoveWidget(pref.id, -1) }}
+                          disabled={index === 0}
+                          aria-label={t('daily.dashboard.move_earlier', { name: widgetLabel(pref.id) })}
+                          className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface border border-border text-text-muted hover:text-text rounded-lg shadow-sm pointer-events-auto transition-colors disabled:opacity-40"
+                        >
+                          <ChevronUp size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleMoveWidget(pref.id, 1) }}
+                          disabled={index === gridWidgets.length - 1}
+                          aria-label={t('daily.dashboard.move_later', { name: widgetLabel(pref.id) })}
+                          className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface border border-border text-text-muted hover:text-text rounded-lg shadow-sm pointer-events-auto transition-colors disabled:opacity-40"
+                        >
+                          <ChevronDown size={13} aria-hidden="true" />
+                        </button>
+                        <div className="widget-drag-handle min-w-11 min-h-11 inline-flex items-center justify-center bg-surface border border-border text-text-muted hover:text-text rounded-lg cursor-grab active:cursor-grabbing shadow-sm pointer-events-auto" role="img" aria-label={t('daily.dashboard.drag_widget', { name: widgetLabel(pref.id) })}>
+                          <GripVertical size={13} aria-hidden="true" />
                         </div>
                         <button
                           onClick={(e) => { e.stopPropagation(); handleRemoveWidget(pref.id) }}
-                          className="p-2 bg-surface border border-border text-danger hover:bg-danger/10 rounded-lg shadow-sm pointer-events-auto transition-colors"
-                          title="Remove widget"
+                          className="min-w-11 min-h-11 inline-flex items-center justify-center bg-surface border border-border text-danger hover:bg-danger/10 rounded-lg shadow-sm pointer-events-auto transition-colors"
+                          title={t('daily.dashboard.remove_widget')}
+                          aria-label={t('daily.dashboard.remove_named_widget', { name: widgetLabel(pref.id) })}
                         >
-                          <X size={13} />
+                          <X size={13} aria-hidden="true" />
                         </button>
                       </div>
                     </>
@@ -546,15 +605,15 @@ export function DashboardPage() {
           >
             <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <Dialog.Title className="text-base font-semibold text-text">Add Widget</Dialog.Title>
-              <Dialog.Close className="text-text-muted hover:text-text">
+              <Dialog.Title className="text-base font-semibold text-text">{t('dashboard.add_widget')}</Dialog.Title>
+              <Dialog.Close className="min-w-11 min-h-11 inline-flex items-center justify-center text-text-muted hover:text-text" aria-label={t('common.close')}>
                 <X size={18} />
               </Dialog.Close>
             </div>
             
             {hiddenWidgets.length === 0 ? (
               <p className="text-xs text-text-muted italic text-center py-6">
-                All widgets are already added to your dashboard.
+                {t('daily.dashboard.all_widgets_added')}
               </p>
             ) : (
               <div className="space-y-2 max-h-[60dvh] overflow-y-auto pr-1">
@@ -564,10 +623,11 @@ export function DashboardPage() {
                     <button
                       key={w.id}
                       onClick={() => handleAddWidget(w.id)}
+                      aria-label={t('daily.dashboard.add_named_widget', { name: widgetLabel(w.id) })}
                       className="w-full text-left p-4 bg-surface-2 hover:bg-surface border border-border rounded-2xl transition-all font-medium flex items-center justify-between text-sm group"
                     >
                       <span className="text-text-secondary group-hover:text-text">
-                        {meta?.label ?? w.id}
+                        {meta ? t(meta.labelKey) : w.id}
                       </span>
                       <Plus size={15} className="text-accent" />
                     </button>

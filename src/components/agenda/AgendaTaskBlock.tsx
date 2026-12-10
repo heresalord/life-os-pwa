@@ -1,11 +1,12 @@
 import { useRef, useState, useMemo } from 'react'
 import { Trash2, CheckSquare, Square, Briefcase } from 'lucide-react'
-import type { Task } from '../../db/schema'
+import type { Task } from '../../types/models'
 import { useTaskMutations } from '../../hooks/useTaskMutations'
 import { useProjectsQuery } from '../../hooks/useProjectsQuery'
 import { useNowMinutes } from '../../hooks/useNowMinutes'
 import { haptic } from '../../lib/haptic'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
 
 interface AgendaTaskBlockProps {
   task: Task
@@ -18,6 +19,7 @@ function toMins(t: string) {
 }
 
 export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
+  const { t, formatTime: formatClock } = useTranslation()
   const [swiped, setSwiped] = useState(false)
   const touchStartX = useRef<number | null>(null)
   const nowMins = useNowMinutes()
@@ -48,19 +50,17 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
   }
   const handleTouchEnd = () => { touchStartX.current = null }
 
-  const formatTime = (t: string) => {
-    const [h, m] = t.split(':')
-    const hr   = parseInt(h)
-    const ampm = hr >= 12 ? 'PM' : 'AM'
-    return `${hr % 12 || 12}:${m} ${ampm}`
+  const formatTime = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    return formatClock(new Date(2000, 0, 1, h, m))
   }
 
   const getDuration = () => {
     if (isAllDay || !task.time_block_start || !task.time_block_end) return ''
     const mins = endMins - startMins
-    if (mins < 60) return `${mins}m`
+    if (mins < 60) return t('core.agenda.duration_minutes', { count: mins })
     const h = Math.floor(mins / 60), m = mins % 60
-    return m > 0 ? `${h}h ${m}m` : `${h}h`
+    return m > 0 ? t('core.agenda.duration_hours_minutes', { hours: h, minutes: m }) : t('core.agenda.duration_hours', { hours: h })
   }
 
   const handleToggleComplete = () => {
@@ -82,8 +82,8 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
     )}>
       {/* Swipe delete background */}
       <div className="absolute inset-y-0 right-0 flex items-center justify-end bg-danger/20 px-4 w-full">
-        <button onClick={() => onDelete(task.id)}
-          className="p-2 text-danger hover:bg-danger/10 rounded-full transition-colors">
+        <button type="button" aria-label={t('core.common.delete_named', { name: task.title })} onClick={() => onDelete(task.id)}
+          className="p-2 min-h-11 min-w-11 flex items-center justify-center text-danger hover:bg-danger/10 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-accent">
           <Trash2 size={18} />
         </button>
       </div>
@@ -102,7 +102,9 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
         <button
           type="button"
           onClick={handleToggleComplete}
-          className="text-text-secondary hover:text-accent transition-colors flex-shrink-0 cursor-pointer"
+          aria-pressed={task.completed}
+          aria-label={task.completed ? t('core.tasks.uncomplete_named', { title: task.title }) : t('core.tasks.complete_named', { title: task.title })}
+          className="text-text-secondary hover:text-accent transition-colors flex-shrink-0 cursor-pointer min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg"
         >
           {task.completed ? (
             <CheckSquare size={18} className="text-accent" />
@@ -114,8 +116,8 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
         {/* Time column or All Day badge */}
         {isAllDay ? (
           <div className="w-24 flex-shrink-0 flex items-center pr-2 border-r border-border/50 mr-1">
-            <span className="text-[10px] font-bold text-accent bg-accent/10 border border-accent/15 px-2 py-0.5 rounded-lg flex-shrink-0 uppercase tracking-wider">
-              All Day
+            <span className="text-xs font-bold text-accent bg-accent/10 border border-accent/15 px-2 py-0.5 rounded-lg flex-shrink-0 uppercase tracking-wider">
+              {t('core.agenda.all_day')}
             </span>
           </div>
         ) : (
@@ -141,15 +143,15 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
 
             {/* Now indicator */}
             {isActive && !task.completed && (
-              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-accent/20 text-accent flex-shrink-0 animate-pulse">
-                NOW
+              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent/20 text-accent flex-shrink-0 animate-pulse">
+                {t('core.agenda.now')}
               </span>
             )}
 
             {/* Priority Badge */}
             {task.priority && !task.completed && (
               <span className={clsx(
-                'text-[9px] font-bold px-2 py-0.2 rounded border uppercase tracking-wider',
+                'text-xs font-bold px-2 py-0.2 rounded border uppercase tracking-wider',
                 task.priority === 1 ? 'border-danger/30 text-danger bg-danger/5'
                 : task.priority === 2 ? 'border-warning/30 text-warning bg-warning/5'
                 : 'border-border text-text-muted bg-surface-2'
@@ -162,13 +164,13 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
           <div className="flex items-center gap-2 mt-0.5">
             {/* Duration / Label */}
             <span className="text-xs text-text-secondary">
-              {isAllDay ? 'All-day task' : getDuration()}
+              {isAllDay ? t('core.agenda.all_day_task') : getDuration()}
             </span>
 
             {/* Linked Project Highlight */}
             {linkedProject && (
               <span
-                className="text-[9px] font-bold px-2 py-0.2 rounded border uppercase tracking-wider flex items-center gap-1"
+                className="text-xs font-bold px-2 py-0.2 rounded border uppercase tracking-wider flex items-center gap-1"
                 style={{
                   borderColor: `${linkedProject.color}33`,
                   color: linkedProject.color || '#3b82f6',
@@ -181,6 +183,15 @@ export function AgendaTaskBlock({ task, onDelete }: AgendaTaskBlockProps) {
             )}
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => onDelete(task.id)}
+          aria-label={t('core.common.delete_named', { name: task.title })}
+          title={t('common.delete')}
+          className="w-11 h-11 rounded-lg text-text-muted hover:text-danger hover:bg-danger/10 flex items-center justify-center opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 shrink-0 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <Trash2 size={13} />
+        </button>
       </div>
 
       {/* Progress bar for active task */}

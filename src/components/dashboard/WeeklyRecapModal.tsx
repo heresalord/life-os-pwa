@@ -4,8 +4,11 @@ import { useGoalsQuery } from '../../hooks/useGoalsQuery'
 import { useAppStore } from '../../store/useAppStore'
 import { format, startOfWeek, endOfWeek, subWeeks } from 'date-fns'
 import { Star, X, ChevronRight, ChevronLeft, Sparkles } from 'lucide-react'
-import { useDb } from '../../db/DbContext'
+import { useAuth } from '../../hooks/useAuth'
+import { selectRows } from '../../lib/online'
+import type { Task } from '../../types/models'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
 
 // ── Show-window helpers ────────────────────────────────────────────────────────
 
@@ -85,8 +88,8 @@ function Slide({ data, isActive }: { data: SlideData; isActive: boolean }) {
       isActive
         ? 'opacity-100 translate-x-0 scale-100'
         : 'opacity-0 translate-x-8 scale-95 pointer-events-none'
-    )}>
-      <div className="text-6xl mb-5">{data.icon}</div>
+    )} aria-hidden={!isActive}>
+      <div className="text-6xl mb-5" aria-hidden="true">{data.icon}</div>
       <h2 className="text-4xl font-display font-bold text-white mb-3 leading-tight">
         {data.value}
       </h2>
@@ -107,7 +110,8 @@ interface WeeklyRecapModalProps {
 }
 
 export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModalProps = {}) {
-  const db = useDb()
+  const { t, formatDate, formatNumber, formatPercent } = useTranslation()
+  const { user } = useAuth()
   const { timezone } = useAppStore()
   const [visible, setVisible]           = useState(false)
   const [dismissed, setDismissed]       = useState(false)
@@ -121,13 +125,14 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
     const now = new Date()
     const weekStart = format(startOfWeek(subWeeks(now, 1), { weekStartsOn: 1 }), 'yyyy-MM-dd')
     const weekEnd   = format(endOfWeek(subWeeks(now, 1),   { weekStartsOn: 1 }), 'yyyy-MM-dd')
-    db.tasks.where('date').between(weekStart, weekEnd, true, true).toArray()
+    if (!user) return
+    selectRows<Task>('tasks', user.id, q => q.gte('date', weekStart).lte('date', weekEnd))
       .then(tasks => setWeeklyStats({
         completed: tasks.filter(t => t.completed).length,
         total:     tasks.length,
       }))
       .catch(console.error)
-  }, [timezone, db])
+  }, [timezone, user])
 
   useEffect(() => {
     if (forceOpen) { setVisible(true); return }
@@ -143,8 +148,8 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
   }
 
   const now           = new Date()
-  const lastWeekStart = format(startOfWeek(subWeeks(now, 1), { weekStartsOn: 1 }), 'MMM d')
-  const lastWeekEnd   = format(endOfWeek(subWeeks(now, 1),   { weekStartsOn: 1 }), 'MMM d, yyyy')
+  const lastWeekStart = formatDate(startOfWeek(subWeeks(now, 1), { weekStartsOn: 1 }), { month: 'short', day: 'numeric' })
+  const lastWeekEnd   = formatDate(endOfWeek(subWeeks(now, 1),   { weekStartsOn: 1 }), { month: 'short', day: 'numeric', year: 'numeric' })
 
   const { completed: completedTasks, total: totalTasks } = weeklyStats
   const habitGoals  = goals.filter(g => g.tracker_type === 'habit')
@@ -157,47 +162,47 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
     {
       gradient: 'from-amber-600 via-orange-500 to-yellow-400',
       icon: '✨',
-      title: 'Your Weekly Recap',
-      value: `${lastWeekStart} – ${lastWeekEnd}`,
-      subtitle: "Here's how your week looked. Swipe through!",
+      title: t('daily.recap.title'),
+      value: t('daily.recap.date_range', { start: lastWeekStart, end: lastWeekEnd }),
+      subtitle: t('daily.recap.intro'),
     },
     {
       gradient: 'from-emerald-700 via-green-500 to-teal-400',
       icon: '✅',
-      title: 'Tasks This Week',
-      value: completedTasks,
+      title: t('daily.recap.tasks_title'),
+      value: formatNumber(completedTasks),
       subtitle: totalTasks > 0
-        ? `You completed ${completedTasks} of ${totalTasks} tasks this week.`
-        : 'Add tasks and check them off to track your progress.',
+        ? t('daily.recap.tasks_subtitle', { count: completedTasks, total: formatNumber(totalTasks) })
+        : t('daily.recap.tasks_empty'),
       detail: completedTasks > 0 && totalTasks > 0
-        ? `${Math.round((completedTasks / totalTasks) * 100)}% completion rate`
+        ? t('daily.recap.completion_rate', { percent: formatPercent(completedTasks / totalTasks) })
         : undefined,
     },
     {
       gradient: 'from-rose-700 via-pink-500 to-red-400',
       icon: '🔥',
-      title: 'Best Habit Streak',
-      value: `${bestStreak} days`,
+      title: t('daily.recap.best_streak_title'),
+      value: t('daily.recap.best_streak_value', { count: bestStreak }),
       subtitle: topHabit
-        ? `"${topHabit.name}" is on fire — keep the chain going.`
-        : 'Start tracking a habit to build your streak.',
+        ? t('daily.recap.best_streak_subtitle', { name: topHabit.name })
+        : t('daily.recap.best_streak_empty'),
     },
     {
       gradient: 'from-violet-700 via-purple-500 to-indigo-400',
       icon: '🎯',
-      title: 'Active Goals',
-      value: activeGoals,
-      subtitle: `You're actively tracking ${activeGoals} goal${activeGoals !== 1 ? 's' : ''}.`,
+      title: t('daily.recap.active_goals_title'),
+      value: formatNumber(activeGoals),
+      subtitle: t('daily.recap.active_goals_subtitle', { count: activeGoals }),
       detail: allTime > 0
-        ? `${allTime} total habit days logged across all goals`
+        ? t('daily.recap.total_habit_days', { count: allTime })
         : undefined,
     },
     {
       gradient: 'from-sky-700 via-blue-500 to-cyan-400',
       icon: '🚀',
-      title: 'Keep Going!',
+      title: t('daily.recap.keep_going_title'),
       value: '💫',
-      subtitle: 'Every week is a fresh start. Small consistent steps lead to big results.',
+      subtitle: t('daily.recap.keep_going_subtitle'),
     },
   ]
 
@@ -207,6 +212,9 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
 
   const modal = (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('daily.recap.label')}
       className={clsx(
         'fixed inset-0 z-[200] flex items-center justify-center p-5 transition-all duration-300',
         dismissed ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
@@ -231,7 +239,8 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
           {/* Close button */}
           <button
             onClick={dismiss}
-            className="absolute top-4 right-4 z-20 w-8 h-8 rounded-full bg-white/20 hover:bg-white/35 flex items-center justify-center transition-colors"
+            aria-label={t('common.close')}
+            className="absolute top-3 right-3 z-20 w-11 h-11 rounded-full bg-white/20 hover:bg-white/35 flex items-center justify-center transition-colors"
           >
             <X size={14} className="text-white" />
           </button>
@@ -239,8 +248,8 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
           {/* Pill label */}
           <div className="absolute top-4 left-4 z-20 flex items-center gap-2 bg-white/20 rounded-full px-3 py-1">
             <Sparkles size={11} className="text-white" />
-            <span className="text-white text-[10px] font-bold uppercase tracking-wider">
-              Weekly Recap
+            <span className="text-white text-xs font-bold uppercase tracking-wider">
+              {t('daily.recap.label')}
             </span>
           </div>
 
@@ -259,6 +268,8 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
                 <button
                   key={i}
                   onClick={() => setCurrentSlide(i)}
+                  aria-label={t('daily.recap.go_to_slide', { current: formatNumber(i + 1), total: formatNumber(slides.length) })}
+                  aria-current={i === currentSlide ? 'true' : undefined}
                   className={clsx(
                     'rounded-full transition-all duration-300',
                     i === currentSlide
@@ -273,6 +284,7 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
               {currentSlide > 0 && (
                 <button
                   onClick={() => setCurrentSlide(c => c - 1)}
+                  aria-label={t('daily.recap.previous_slide')}
                   className="w-12 h-12 rounded-2xl bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
                 >
                   <ChevronLeft size={20} className="text-white" />
@@ -280,12 +292,12 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
               )}
 
               {isLast ? (
-                <button
+                <button aria-label={t('daily.recap.see_you_next_week')}
                   onClick={dismiss}
                   className="flex-1 flex items-center justify-center gap-2 h-12 rounded-2xl bg-white text-gray-800 font-bold text-sm hover:bg-white/90 transition-colors shadow-lg"
                 >
                   <Star size={14} className="fill-amber-400 text-amber-400" />
-                  See You Next Week!
+                  {t('daily.recap.see_you_next_week')}
                 </button>
               ) : (
                 <button
@@ -298,7 +310,7 @@ export function WeeklyRecapModal({ forceOpen = false, onClose }: WeeklyRecapModa
                   }}
                   className="flex-1 flex items-center justify-center gap-2 h-12 rounded-2xl bg-white/25 hover:bg-white/35 transition-colors text-white font-semibold text-sm"
                 >
-                  Next <ChevronRight size={16} />
+                  {t('common.next')} <ChevronRight size={16} aria-hidden="true" />
                 </button>
               )}
             </div>

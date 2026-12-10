@@ -22,7 +22,7 @@ import {
   Folder, Pin, BookText, LayoutTemplate, FolderTree, ListTodo,
   Maximize2, Minimize2, Lock, Unlock, Flame, AlertTriangle, History,
 } from 'lucide-react'
-import type { Note } from '../../db/schema'
+import type { Note } from '../../types/models'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import clsx from 'clsx'
@@ -31,16 +31,18 @@ import { WritingGoalModal } from '../../components/notes/WritingGoalModal'
 import { NoteVersionHistoryModal } from '../../components/notes/NoteVersionHistoryModal'
 import { checklistMarkdownComponents } from '../../lib/markdownChecklist'
 import { haptic } from '../../lib/haptic'
+import { useTranslation, matchesSearch, compareLocalized } from '../../i18n'
+import { useAuth } from '../../hooks/useAuth'
 
 // ── Constants ────────────────────────────────────────────────────────────────
 const SYSTEM_FOLDERS = ['All', 'Pinned', 'Journal', 'Templates']
 const FOLDERS_KEY    = 'life-os-note-folders'
 const NOTES_GOAL_KEY = 'life-os-notes-monthly-goal'
-const SORT_LABELS: Record<string, string> = {
-  updated:  'Last Edited',
-  created:  'Created Date',
-  alpha:    'Alphabetical',
-  words:    'Word Count',
+const SORT_LABEL_KEYS: Record<string, string> = {
+  updated:  'core.notes.sort_updated',
+  created:  'core.notes.sort_created',
+  alpha:    'core.notes.sort_alpha',
+  words:    'core.notes.sort_words',
 }
 
 function computeWordCount(text: string) {
@@ -67,6 +69,7 @@ function DesktopNoteEditor({
   isLocked?: boolean
   onUnlock?: () => void
 }) {
+  const { t } = useTranslation()
   const [title, setTitle]       = useState(note.title)
   const [body, setBody]         = useState(stripTags(note.content || ''))
   const [tags, setTags]         = useState<string[]>(extractTags(note.content || ''))
@@ -132,13 +135,14 @@ function DesktopNoteEditor({
         </div>
         <div>
           <h2 className="text-base font-semibold text-text">{note.title}</h2>
-          <p className="text-xs text-text-muted mt-1">This note is protected with a PIN</p>
+          <p className="text-xs text-text-muted mt-1">{t('core.notes.protected_pin')}</p>
+          <p className="text-xs text-text-muted mt-1 max-w-sm">{t('core.notes.pin_casual_notice')}</p>
         </div>
         <button
           onClick={() => setShowUnlockModal(true)}
           className="px-5 py-2.5 rounded-xl bg-accent text-white hover:bg-accent/90 text-xs font-semibold flex items-center gap-2 transition-colors shadow-sm"
         >
-          <Unlock size={14} /> Unlock Note
+          <Unlock size={14} /> {t('core.notes.unlock_note')}
         </button>
         <NotePinUnlockModal
           open={showUnlockModal}
@@ -187,7 +191,7 @@ function DesktopNoteEditor({
   const handleCreateTask = () => {
     const ta = textareaRef.current
     const selected = ta ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : ''
-    const taskTitle = cleanTaskTitle(selected || title) || 'New task'
+    const taskTitle = cleanTaskTitle(selected || title) || t('core.notes.new_task_fallback')
     addTask.mutate({ title: taskTitle, date: today })
     setTaskFeedback(taskTitle)
     setTimeout(() => setTaskFeedback(null), 2500)
@@ -207,7 +211,7 @@ function DesktopNoteEditor({
           <button
             key={i}
             onClick={() => linked && onOpenNote(linked.id)}
-            title={linked ? `Open "${title}"` : `Note "${title}" not found`}
+            title={linked ? t('core.notes.open_named', { title }) : t('core.notes.not_found_named', { title })}
             className={`text-accent underline underline-offset-2 hover:text-accent/80 transition-colors ${!linked ? 'opacity-50' : ''}`}
           >
             {title}
@@ -237,8 +241,8 @@ function DesktopNoteEditor({
           value={title}
           onChange={e => { setTitle(e.target.value); setIsDirty(true) }}
           onBlur={() => save()}
-          className="text-lg font-display text-text bg-transparent border-none focus:outline-none flex-1 min-w-0"
-          placeholder="Note title"
+          className="text-lg font-display text-text bg-transparent border-none flex-1 min-w-0"
+          placeholder={t('core.notes.note_title_placeholder')}
         />
         <div className="flex items-center gap-2 flex-shrink-0">
           {isEditing ? (
@@ -246,26 +250,26 @@ function DesktopNoteEditor({
               onClick={() => { save(); setIsEditing(false) }}
               className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent/15 text-accent hover:bg-accent/25 transition-colors"
             >
-              Done
+              {t('common.done')}
             </button>
           ) : (
             <button
               onClick={() => { setIsEditing(true); setTimeout(() => textareaRef.current?.focus(), 50) }}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-text-secondary hover:text-text hover:bg-surface-2 transition-colors"
             >
-              <Edit3 size={13} /> Edit
+              <Edit3 size={13} /> {t('common.edit')}
             </button>
           )}
           <button
             onClick={() => setShowHistoryModal(true)}
-            title="Version history"
+            title={t('core.notes.version_history')} aria-label={t('core.notes.version_history')}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-surface-2 text-text-muted hover:text-text transition-colors"
           >
             <History size={15} />
           </button>
           <button
             onClick={onToggleFocusMode}
-            title={isFocusMode ? 'Exit focus mode (⌘⇧F)' : 'Focus mode (⌘⇧F)'}
+            title={isFocusMode ? t('core.notes.exit_focus_mode') : t('core.notes.focus_mode')} aria-label={isFocusMode ? t('core.notes.exit_focus_mode') : t('core.notes.focus_mode')} aria-pressed={isFocusMode}
             className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-surface-2 text-text-muted hover:text-text transition-colors"
           >
             {isFocusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
@@ -278,7 +282,7 @@ function DesktopNoteEditor({
         <div className="flex items-center justify-between px-5 py-2.5 bg-warning/15 border-b border-warning/30 text-xs animate-in fade-in duration-150">
           <div className="flex items-center gap-2 text-text font-medium">
             <AlertTriangle size={14} className="text-warning flex-shrink-0" />
-            <span>This note changed on another device.</span>
+            <span role="alert">{t('core.notes.conflict')}</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -290,7 +294,7 @@ function DesktopNoteEditor({
               }}
               className="px-2.5 py-1 bg-surface border border-border rounded-lg text-text font-semibold hover:bg-surface-2 transition-colors cursor-pointer"
             >
-              Keep mine
+              {t('core.notes.keep_mine')}
             </button>
             <button
               type="button"
@@ -305,7 +309,7 @@ function DesktopNoteEditor({
               }}
               className="px-2.5 py-1 bg-accent text-white rounded-lg font-semibold hover:bg-accent/90 transition-colors cursor-pointer"
             >
-              Load theirs
+              {t('core.notes.load_theirs')}
             </button>
           </div>
         </div>
@@ -323,7 +327,7 @@ function DesktopNoteEditor({
           {taskFeedback && (
             <div className="absolute top-full right-3 mt-2 z-10 flex items-center gap-2 px-3 py-2 bg-surface border border-accent/30 rounded-lg shadow-lg text-xs text-text animate-in fade-in slide-in-from-top-1 duration-150">
               <ListTodo size={12} className="text-accent flex-shrink-0" />
-              <span className="truncate max-w-[220px]">Added "{taskFeedback}" to Tasks</span>
+              <span role="status" className="truncate max-w-[220px]">{t('core.notes.added_to_tasks', { title: taskFeedback })}</span>
             </div>
           )}
         </div>
@@ -339,8 +343,8 @@ function DesktopNoteEditor({
               value={body}
               onChange={e => { setBody(e.target.value); setIsDirty(true) }}
               onBlur={e => save(e.target.value)}
-              placeholder="Start writing… Markdown supported. Type [[ to link a note."
-              className="flex-1 w-full bg-transparent px-6 py-5 text-text resize-none focus:outline-none font-body leading-relaxed"
+              placeholder={t('core.notes.body_placeholder')}
+              className="flex-1 w-full bg-transparent px-6 py-5 text-text resize-none font-body leading-relaxed"
               style={{ minHeight: '320px' }}
             />
             <NoteLinkAutocomplete
@@ -365,7 +369,7 @@ function DesktopNoteEditor({
                 // eslint-disable-next-line react-hooks/refs
                 <>{renderPreviewParts(body)}</>
               ) : (
-                <p className="text-text-muted italic select-none">Nothing written yet. Click to start writing…</p>
+                <p className="text-text-muted italic select-none">{t('core.notes.empty_click')}</p>
               )}
             </article>
           </div>
@@ -375,15 +379,15 @@ function DesktopNoteEditor({
       {/* Footer: word count + tags */}
       <div className="flex-shrink-0 border-t border-border px-5 py-2 bg-surface">
         <div className="flex items-center gap-3">
-          <span className="text-[11px] text-text-muted flex-shrink-0 tabular-nums">
-            {wordCount} {wordCount === 1 ? 'word' : 'words'} · {readTime} min read
+          <span className="text-xs text-text-muted flex-shrink-0 tabular-nums">
+            {t('core.notes.word_read_time', { words: t('core.common.word_count', { count: wordCount }), readTime: t('core.common.min_read', { count: readTime }) })}
           </span>
           <div className="w-px h-3 bg-border flex-shrink-0" />
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
             {tags.map(tag => (
               <span key={tag} className="flex items-center gap-1 px-2 py-0.5 bg-accent/10 text-accent text-xs rounded-full font-medium">
                 #{tag}
-                <button onClick={() => removeTag(tag)} className="text-accent/60 hover:text-danger transition-colors ml-0.5">
+                <button type="button" aria-label={t('core.notes.remove_tag', { tag })} onClick={() => removeTag(tag)} className="text-accent/60 hover:text-danger transition-colors ml-0.5 min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-full">
                   <X size={10} />
                 </button>
               </span>
@@ -394,11 +398,11 @@ function DesktopNoteEditor({
                 value={tagInput}
                 onChange={e => setTagInput(e.target.value)}
                 onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag() } }}
-                placeholder={tags.length === 0 ? 'Add tags… (Enter or comma)' : 'Add tag…'}
-                className="flex-1 bg-transparent text-xs text-text placeholder-text-muted focus:outline-none"
+                placeholder={tags.length === 0 ? t('core.notes.add_tags_placeholder') : t('core.notes.add_tag_placeholder')}
+                className="flex-1 bg-transparent text-xs text-text placeholder-text-muted"
               />
               {tagInput.trim() && (
-                <button onClick={addTag} className="text-accent hover:text-accent-dim">
+                <button type="button" aria-label={t('core.notes.add_tag')} onClick={addTag} className="text-accent hover:text-accent-dim min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
                   <Plus size={14} />
                 </button>
               )}
@@ -410,7 +414,7 @@ function DesktopNoteEditor({
       <NoteVersionHistoryModal
         open={showHistoryModal}
         noteId={note.id}
-        noteTitle={note.title || 'Untitled'}
+        noteTitle={note.title || t('core.common.untitled')}
         onClose={() => setShowHistoryModal(false)}
         onRestore={(ver) => {
           setTitle(ver.title)
@@ -424,16 +428,21 @@ function DesktopNoteEditor({
 }
 
 function DesktopEditorPlaceholder() {
+  const { t } = useTranslation()
   return (
     <div className="flex flex-col items-center justify-center bg-surface border border-dashed border-border rounded-2xl text-center p-12" style={{ minHeight: '60vh' }}>
       <FileText size={36} className="text-text-muted mb-3" />
-      <p className="text-sm font-medium text-text-secondary">Select a note to edit</p>
-      <p className="text-xs text-text-muted mt-1">Or create a new one with the header + button</p>
+      <p className="text-sm font-medium text-text-secondary">{t('core.notes.select_note')}</p>
+      <p className="text-xs text-text-muted mt-1">{t('core.notes.select_note_hint')}</p>
     </div>
   )
 }
 
 export function NotesPage() {
+  const { t, locale, formatNumber, formatPercent } = useTranslation()
+  const { user } = useAuth()
+  const foldersKey = `${FOLDERS_KEY}:${user?.id ?? 'anon'}`
+  const notesGoalKey = `${NOTES_GOAL_KEY}:${user?.id ?? 'anon'}`
   const { data: notes = [], isLoading } = useNotesQuery()
   const { deleteNote } = useNoteMutations()
   const [searchParams] = useSearchParams()
@@ -449,21 +458,22 @@ export function NotesPage() {
   const [activeFolder, setActiveFolder]   = useState(() => folderParam || 'All')
   const [sortBy, setSortBy]               = useState<'updated' | 'created' | 'alpha' | 'words'>('updated')
   const [customFolders, setCustomFolders] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem(FOLDERS_KEY) ?? '[]') } catch { return [] }
+    try { return JSON.parse(localStorage.getItem(foldersKey) ?? '[]') } catch { return [] }
   })
   const [newFolderInput, setNewFolderInput] = useState('')
   const [showNewFolder, setShowNewFolder]   = useState(false)
   const [folderSidebarOpen, setFolderSidebarOpen] = useState(true)
   const [isFocusMode, setIsFocusMode] = useState(false)
   const [monthlyGoal, setMonthlyGoal] = useState<number>(() => {
-    try { return parseInt(localStorage.getItem(NOTES_GOAL_KEY) ?? '20') || 20 } catch { return 20 }
+    try { return parseInt(localStorage.getItem(notesGoalKey) ?? '20') || 20 } catch { return 20 }
   })
   const [showGoalModal, setShowGoalModal] = useState(false)
 
   const activeNote = (notes as Note[]).find(n => n.id === activeNoteId) || null
   const allFolders = [...SYSTEM_FOLDERS, ...customFolders]
 
-  const allTags = collectAllTags((notes as Note[]).map(n => n.content || ''))
+  // Tags from PIN-locked notes stay hidden until unlocked.
+  const allTags = collectAllTags((notes as Note[]).filter(n => !(n as any).pin_hash || unlockedNoteIds.has(n.id)).map(n => n.content || ''))
 
   // Sync folder query param to active folder state
   useEffect(() => {
@@ -552,11 +562,11 @@ export function NotesPage() {
       list = list.filter(n => (n as any).folder === activeFolder)
     }
 
-    // Search
+    // Search (accent-insensitive; locked notes match on title only)
     if (search.trim()) {
-      const q = search.toLowerCase()
       list = list.filter(n =>
-        n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)
+        matchesSearch(search, n.title) ||
+        (!((n as any).pin_hash && !unlockedNoteIds.has(n.id)) && matchesSearch(search, n.content))
       )
     }
 
@@ -574,14 +584,14 @@ export function NotesPage() {
       switch (sortBy) {
         case 'updated':  return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
         case 'created':  return new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-        case 'alpha':    return a.title.localeCompare(b.title)
+        case 'alpha':    return compareLocalized(locale, a.title, b.title)
         case 'words':    return ((b as any).word_count ?? 0) - ((a as any).word_count ?? 0)
         default:         return 0
       }
     })
 
     return list
-  }, [notes, activeFolder, search, activeTag, sortBy])
+  }, [notes, activeFolder, search, activeTag, sortBy, unlockedNoteIds, locale])
 
   const handleCreateNew = () => {
     setTemplatePickerOpen(true)
@@ -596,7 +606,7 @@ export function NotesPage() {
   }
 
   const handleNoteClick = (id: string) => {
-    setUnlockedNoteIds(prev => new Set(prev).add(id))
+    // Unlocking happens only through the PIN gate (NoteCard onUnlock / editor).
     setActiveNoteId(id)
     if (window.innerWidth < 1024) setModalOpen(true)
   }
@@ -606,7 +616,7 @@ export function NotesPage() {
     if (!name || allFolders.includes(name)) { setNewFolderInput(''); setShowNewFolder(false); return }
     const next = [...customFolders, name]
     setCustomFolders(next)
-    localStorage.setItem(FOLDERS_KEY, JSON.stringify(next))
+    localStorage.setItem(foldersKey, JSON.stringify(next))
     setNewFolderInput('')
     setShowNewFolder(false)
     setActiveFolder(name)
@@ -634,6 +644,9 @@ export function NotesPage() {
     return <FolderTree size={14} className={colorCls} />
   }
 
+  const folderLabel = (name: string) =>
+    SYSTEM_FOLDERS.includes(name) ? t(`core.notes.folder_${name.toLowerCase()}`) : name
+
   const folderCount = (f: string) => {
     if (f === 'All')       return (notes as Note[]).length
     if (f === 'Pinned')    return (notes as Note[]).filter(n => (n as any).pinned).length
@@ -653,7 +666,7 @@ export function NotesPage() {
         <button
           onClick={() => setFolderSidebarOpen(v => !v)}
           className="flex items-center justify-center w-8 h-8 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors self-end mb-1"
-          title={folderSidebarOpen ? 'Collapse folders' : 'Expand folders'}
+          title={folderSidebarOpen ? t('core.notes.collapse_folders') : t('core.notes.expand_folders')} aria-label={folderSidebarOpen ? t('core.notes.collapse_folders') : t('core.notes.expand_folders')} aria-expanded={folderSidebarOpen}
         >
           <FolderOpen size={15} />
         </button>
@@ -663,6 +676,8 @@ export function NotesPage() {
             {allFolders.map(f => (
               <button
                 key={f}
+                type="button"
+                aria-pressed={activeFolder === f}
                 onClick={() => setActiveFolder(f)}
                 className={clsx(
                   'flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-left text-sm transition-all w-full',
@@ -673,9 +688,9 @@ export function NotesPage() {
               >
                 <span className="flex items-center gap-2 truncate min-w-0">
                   <span className="text-text-muted flex-shrink-0">{folderIcon(f)}</span>
-                  <span className="truncate">{f}</span>
+                  <span className="truncate">{folderLabel(f)}</span>
                 </span>
-                <span className="text-[10px] text-text-muted tabular-nums flex-shrink-0">{folderCount(f)}</span>
+                <span className="text-xs text-text-muted tabular-nums flex-shrink-0">{formatNumber(folderCount(f))}</span>
               </button>
             ))}
 
@@ -688,17 +703,17 @@ export function NotesPage() {
                   value={newFolderInput}
                   onChange={e => setNewFolderInput(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') addCustomFolder(); if (e.key === 'Escape') { setShowNewFolder(false); setNewFolderInput('') } }}
-                  placeholder="Folder name…"
-                  className="flex-1 bg-surface border border-border rounded-md px-2 py-1 text-xs text-text focus:border-accent focus:outline-none"
+                  placeholder={t('core.notes.folder_name_placeholder')}
+                  className="flex-1 bg-surface border border-border rounded-md px-2 py-1 text-xs text-text focus:border-accent"
                 />
-                <button onClick={addCustomFolder} className="text-accent text-xs font-medium hover:text-accent/80">Add</button>
+                <button type="button" onClick={addCustomFolder} aria-label={t('common.add')} className="text-accent text-xs font-medium hover:text-accent/80 min-h-11 px-2 focus-visible:outline-2 focus-visible:outline-accent rounded-lg">{t('common.add')}</button>
               </div>
             ) : (
               <button
                 onClick={() => setShowNewFolder(true)}
                 className="flex items-center gap-2 px-3 py-2 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors text-xs w-full mt-1"
               >
-                <FolderPlus size={13} /> New folder
+                <FolderPlus size={13} /> {t('core.notes.new_folder')}
               </button>
             )}
           </>
@@ -711,10 +726,10 @@ export function NotesPage() {
         <header className="flex items-center justify-between pb-3">
           <div>
             <h1 className="font-display text-2xl font-bold text-text">
-              Notes
+              {t('core.notes.notes_title')}
             </h1>
             <p className="text-xs text-text-secondary mt-0.5">
-              {(notes as Note[]).length > 0 ? `${(notes as Note[]).length} note${(notes as Note[]).length > 1 ? 's' : ''}` : 'Freewrite, reflect, or draft.'}
+              {(notes as Note[]).length > 0 ? t('core.notes.count', { count: (notes as Note[]).length }) : t('core.notes.tagline')}
             </p>
           </div>
 
@@ -727,7 +742,7 @@ export function NotesPage() {
                   setShowGoalModal(true)
                 }}
                 className="flex items-center gap-2.5 bg-surface border border-border px-3 py-1.5 rounded-xl hover:border-accent transition-all hover:shadow-sm"
-                title={`${writingStats.thisMonth} / ${monthlyGoal} notes this month · Click to adjust goal`}
+                title={t('core.notes.goal_ring_title', { count: formatNumber(writingStats.thisMonth), goal: formatNumber(monthlyGoal) })} aria-label={t('core.notes.goal_ring_title', { count: formatNumber(writingStats.thisMonth), goal: formatNumber(monthlyGoal) })}
               >
                 <div className="relative flex items-center justify-center">
                   <svg height={ringR * 2} width={ringR * 2} className="transform -rotate-90">
@@ -746,16 +761,16 @@ export function NotesPage() {
                       className="transition-all duration-500 ease-out"
                     />
                   </svg>
-                  <span className="absolute text-[8px] font-bold text-text-secondary">{pct}%</span>
+                  <span className="absolute text-xs font-bold text-text-secondary">{formatPercent(pct / 100)}</span>
                 </div>
                 <div className="text-left hidden sm:block">
-                  <p className="text-[9px] text-text-muted uppercase tracking-wider font-semibold">Writing Goal</p>
+                  <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">{t('core.notes.writing_goal')}</p>
                   <p className="text-xs font-semibold text-text">
-                    {writingStats.thisMonth} <span className="text-text-secondary text-[10px] font-normal">/ {monthlyGoal} notes</span>
+                    {t('core.notes.goal_ring_progress', { count: formatNumber(writingStats.thisMonth), goal: formatNumber(monthlyGoal) })}
                   </p>
                 </div>
                 {writingStats.streak > 1 && (
-                  <span className="hidden sm:flex items-center gap-0.5 text-[10px] font-bold text-warning">
+                  <span className="hidden sm:flex items-center gap-0.5 text-xs font-bold text-warning">
                     <Flame size={11} className="fill-warning" />{writingStats.streak}
                   </span>
                 )}
@@ -767,7 +782,7 @@ export function NotesPage() {
               currentGoal={monthlyGoal}
               onSaveGoal={g => {
                 setMonthlyGoal(g)
-                localStorage.setItem(NOTES_GOAL_KEY, String(g))
+                localStorage.setItem(notesGoalKey, String(g))
               }}
               thisMonthCount={writingStats.thisMonth}
               streak={writingStats.streak}
@@ -780,14 +795,14 @@ export function NotesPage() {
           <div className="p-3.5 bg-success/10 border border-success/20 rounded-xl space-y-1.5 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-text flex items-center gap-1.5">
-                <BookText size={14} className="text-success" /> Journal Overview
+                <BookText size={14} className="text-success" /> {t('core.notes.journal_overview')}
               </span>
-              <span className="text-[10px] text-text-muted font-mono">{journalStats.thisMonth} this month</span>
+              <span className="text-xs text-text-muted font-mono">{t('core.notes.this_month_count', { count: journalStats.thisMonth })}</span>
             </div>
-            <div className="flex items-center gap-3 text-text-secondary text-[11px]">
-              <span><strong className="text-text">{journalStats.total}</strong> total entries</span>
+            <div className="flex items-center gap-3 text-text-secondary text-xs">
+              <span>{t('core.notes.total_entries', { count: journalStats.total })}</span>
               <span>•</span>
-              <span><strong className="text-text">{journalStats.avgWords}</strong> avg words</span>
+              <span>{t('core.notes.avg_words', { count: journalStats.avgWords })}</span>
             </div>
           </div>
         )}
@@ -796,15 +811,15 @@ export function NotesPage() {
         <div className="lg:hidden flex items-center gap-2">
           <div className="flex-1">
             <SheetSelect
-              label="Folder"
+              label={t('core.notes.folder_label')}
               value={activeFolder}
               onChange={setActiveFolder}
-              options={allFolders.map(f => ({ value: f, label: `${f} (${folderCount(f)})` }))}
+              options={allFolders.map(f => ({ value: f, label: t('core.notes.folder_count', { folder: folderLabel(f), count: formatNumber(folderCount(f)) }) }))}
             />
           </div>
           <button
             onClick={() => setShowNewFolder(v => !v)}
-            title="New folder"
+            title={t('core.notes.new_folder')} aria-label={t('core.notes.new_folder')} aria-expanded={showNewFolder}
             className="flex-shrink-0 w-10 h-10 rounded-xl border border-border bg-surface text-text-muted hover:text-accent hover:border-accent/40 flex items-center justify-center transition-colors"
           >
             <FolderPlus size={16} />
@@ -818,10 +833,10 @@ export function NotesPage() {
               value={newFolderInput}
               onChange={e => setNewFolderInput(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') addCustomFolder(); if (e.key === 'Escape') { setShowNewFolder(false); setNewFolderInput('') } }}
-              placeholder="Folder name…"
-              className="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none"
+              placeholder={t('core.notes.folder_name_placeholder')}
+              className="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent"
             />
-            <button onClick={addCustomFolder} className="px-3 py-2 text-sm font-medium text-accent hover:text-accent/80">Add</button>
+            <button type="button" onClick={addCustomFolder} aria-label={t('common.add')} className="px-3 py-2 min-h-11 text-sm font-medium text-accent hover:text-accent/80 focus-visible:outline-2 focus-visible:outline-accent rounded-lg">{t('common.add')}</button>
           </div>
         )}
 
@@ -831,14 +846,15 @@ export function NotesPage() {
           <div className="relative">
             <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
             <input
+              aria-label={t('core.notes.search_placeholder')}
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search notes…"
-              className="w-full bg-surface-2 border border-transparent rounded-full pl-9 pr-9 py-2.5 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent/40 focus:outline-none transition-colors"
+              placeholder={t('core.notes.search_placeholder')}
+              className="w-full bg-surface-2 border border-transparent rounded-full pl-9 pr-9 py-2.5 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent/40 transition-colors"
             />
             {search && (
-              <button onClick={() => setSearch('')} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text">
+              <button type="button" aria-label={t('core.notes.clear_search')} onClick={() => setSearch('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-full">
                 <X size={14} />
               </button>
             )}
@@ -851,6 +867,8 @@ export function NotesPage() {
             {allTags.map(tag => (
               <button
                 key={tag}
+                type="button"
+                aria-pressed={activeTag === tag}
                 onClick={() => setActiveTag(activeTag === tag ? null : tag)}
                 className={`text-xs px-3 py-1 rounded-full font-medium transition-all ${
                   activeTag === tag
@@ -863,7 +881,7 @@ export function NotesPage() {
             ))}
             {activeTag && (
               <button onClick={() => setActiveTag(null)} className="text-xs px-3 py-1 rounded-full text-text-muted hover:text-text bg-surface-2 border border-border transition-colors">
-                Clear
+                {t('core.common.clear')}
               </button>
             )}
           </div>
@@ -872,10 +890,10 @@ export function NotesPage() {
         {/* Sort controls */}
         {(notes as Note[]).length > 0 && (
           <SheetSelect
-            label="Sort by"
+            label={t('core.notes.sort_by')}
             value={sortBy}
             onChange={(v) => setSortBy(v as typeof sortBy)}
-            options={Object.entries(SORT_LABELS).map(([key, label]) => ({ value: key, label }))}
+            options={Object.entries(SORT_LABEL_KEYS).map(([key, labelKey]) => ({ value: key, label: t(labelKey) }))}
             className="!w-auto !bg-transparent !border-none !px-0 !py-0 gap-2 text-xs text-text-muted hover:text-text"
           />
         )}
@@ -888,10 +906,10 @@ export function NotesPage() {
             ))}
           </div>
         ) : (notes as Note[]).length === 0 ? (
-          <EmptyState icon={<FileText size={40} />} title="No notes yet" message="Tap + to start your first note." />
+          <EmptyState icon={<FileText size={40} />} title={t('core.notes.no_notes')} message={t('core.notes.no_notes_hint')} />
         ) : filtered.length === 0 ? (
           <p className="text-sm text-text-muted text-center py-8">
-            {activeTag ? `No notes tagged #${activeTag}` : search ? `No notes match "${search}"` : `No notes in ${activeFolder}`}
+            {activeTag ? t('core.notes.no_tagged', { tag: activeTag }) : search ? t('core.notes.no_match', { query: search }) : t('core.notes.no_in_folder', { folder: folderLabel(activeFolder) })}
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3">
@@ -907,6 +925,8 @@ export function NotesPage() {
                     if (activeNoteId === id) setActiveNoteId(null)
                   }}
                   searchTerm={search}
+                  isUnlocked={unlockedNoteIds.has(note.id)}
+                  onUnlock={(id) => setUnlockedNoteIds(prev => new Set(prev).add(id))}
                 />
               </div>
             ))}
@@ -944,6 +964,8 @@ export function NotesPage() {
             setActiveNoteId(id)
             setModalOpen(true)
           }}
+          isUnlocked={activeNote ? unlockedNoteIds.has(activeNote.id) : false}
+          onUnlock={(id) => setUnlockedNoteIds(prev => new Set(prev).add(id))}
         />
       </div>
 

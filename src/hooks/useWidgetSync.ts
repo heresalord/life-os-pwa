@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { App } from '@capacitor/app'
 import { WidgetData, formatWidgetAmount } from '../lib/widgetBridge'
-import { useDb } from '../db/DbContext'
+import { selectRows } from '../lib/online'
+import type { InboxItem, Task, Transaction, Wallet } from '../types/models'
 import { useAppStore } from '../store/useAppStore'
 import { useAuth } from '../hooks/useAuth'
 import { getUserLocalDate } from '../lib/dateUtils'
@@ -10,10 +11,10 @@ import { getUserLocalDate } from '../lib/dateUtils'
 /**
  * useWidgetSync
  *
- * Reads live data from Dexie and pushes it to the three native Android
+ * Reads live data from Supabase and pushes it to the three native Android
  * homescreen widgets via WidgetData (widgetBridge.ts).
  *
- * IMPORTANT: every Dexie query filters by the authenticated user_id to
+ * IMPORTANT: every query filters by the authenticated user_id to
  * prevent cross-account data leakage on shared / multi-account devices.
  *
  * Sync is triggered:
@@ -24,7 +25,6 @@ import { getUserLocalDate } from '../lib/dateUtils'
  * No-ops on web/iOS — all WidgetData methods are stubs on non-Android.
  */
 export function useWidgetSync() {
-  const db = useDb()
   const { timezone }  = useAppStore()
   const { user }      = useAuth()
   const isSyncing     = useRef(false)
@@ -41,10 +41,7 @@ export function useWidgetSync() {
       const today = getUserLocalDate(timezone)
 
       // ── Tasks ── filter by user_id AND date ──────────────────────────────
-      const tasks = await db.tasks
-        .where('user_id').equals(userId)
-        .filter(t => t.date === today)
-        .toArray()
+      const tasks = await selectRows<Task>('tasks', userId, q => q.eq('date', today))
 
       const pending  = tasks.filter(t => !t.completed && !t.skipped)
       const done     = tasks.filter(t => t.completed)
@@ -61,15 +58,13 @@ export function useWidgetSync() {
       })
 
       // ── Finance ── filter by user_id ─────────────────────────────────────
-      const wallets = await db.wallets
-        .where('user_id').equals(userId)
-        .filter(w => !w.archived)
-        .toArray()
+      const wallets = (
+        await selectRows<Wallet>('wallets', userId)
+      ).filter(w => !w.archived)
 
-      const transactions = await db.transactions
-        .where('user_id').equals(userId)
-        .filter(t => t.date === today)
-        .toArray()
+      const transactions = await selectRows<Transaction>('transactions', userId, q =>
+        q.eq('date', today),
+      )
 
       const primaryCurrency = wallets[0]?.currency ?? 'USD'
 
@@ -92,9 +87,7 @@ export function useWidgetSync() {
       })
 
       // ── Inbox ── filter by user_id ───────────────────────────────────────
-      const allInbox = await db.inbox_items
-        .where('user_id').equals(userId)
-        .toArray()
+      const allInbox = await selectRows<InboxItem>('inbox_items', userId)
 
       const unprocessed = allInbox
         .filter(item => !item.processed)
@@ -108,7 +101,7 @@ export function useWidgetSync() {
       })
 
     } catch (err) {
-      console.warn('[useWidgetSync] sync error:', err)
+      console.warn('[useWidgetSync] update error:', err)
     } finally {
       isSyncing.current = false
     }

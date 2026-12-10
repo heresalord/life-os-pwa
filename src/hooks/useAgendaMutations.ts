@@ -1,8 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
-import { enqueueOutboxItem } from '../lib/sync'
+import { insertRow, selectRow, softDeleteRow, updateRow, upsertRow } from '../lib/online'
+import type { AgendaBlock } from '../types/models'
 import { useAuth } from './useAuth'
 import { QK } from '../lib/queryKeys'
+import {
+  validateAgendaBlockInput,
+  deterministicAgendaOccurrenceId,
+  type AgendaRecurrenceLike,
+} from '../lib/domainHelpers'
 
 type AnyItem = { id: string; [key: string]: unknown }
 
@@ -19,8 +24,18 @@ export function getActualBlockId(id: string): string {
   return id
 }
 
+export function getVirtualOccurrenceDate(id: string): string | null {
+  if (!id.startsWith('virtual__')) return null
+  const parts = id.split('__')
+  return parts[2] || null
+}
+
+function assertValidBlock(input: Parameters<typeof validateAgendaBlockInput>[0]): void {
+  const error = validateAgendaBlockInput(input)
+  if (error) throw new Error(error)
+}
+
 export function useAgendaMutations(date: string) {
-  const db = useDb()
   const { user } = useAuth()
   const qc = useQueryClient()
   const queryKey = QK.agenda(date, user?.id ?? '')
@@ -37,6 +52,13 @@ export function useAgendaMutations(date: string) {
       recurrence?: any
     }) => {
       if (!user) return
+      assertValidBlock({
+        date: payload.date,
+        start_time: payload.start_time,
+        end_time: payload.end_time,
+        all_day: payload.all_day,
+        recurrence: payload.recurrence as AgendaRecurrenceLike | null,
+      })
       const now = new Date().toISOString()
       const block = {
         id: crypto.randomUUID(),
@@ -50,17 +72,13 @@ export function useAgendaMutations(date: string) {
         created_at: now,
         updated_at: now,
       }
-      await db.transaction('rw', [db.agenda_blocks, db.outbox], async () => {
-        await db.agenda_blocks.add(block as Parameters<typeof db.agenda_blocks.add>[0])
-        await enqueueOutboxItem(db, 'agenda_blocks', 'insert', block.id, block, null)
-      })
-      return block
+      return insertRow<AgendaBlock>('agenda_blocks', { ...block, deleted_at: null })
     },
     onMutate: async (payload) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
       const optimistic: AnyItem = {
-        id: `opt-${Date.now()}`,
+        id: `opt-${crypto.randomUUID()}`,
         user_id: user?.id,
         date: payload.date,
         description: payload.description,
@@ -82,34 +100,52 @@ export function useAgendaMutations(date: string) {
   const updateBlock = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
       const originalId = getActualBlockId(id)
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.agenda_blocks, db.outbox], async () => {
-        const existing = await db.agenda_blocks.get(originalId)
-        await db.agenda_blocks.update(
-          originalId,
-          { ...updates, updated_at: now } as Partial<Parameters<typeof db.agenda_blocks.put>[0]>
-        )
-        const updated = await db.agenda_blocks.get(originalId)
-        if (updated) {
-          await enqueueOutboxItem(
-            db,
-            'agenda_blocks',
-            'update',
-            originalId,
-            updated as unknown as Record<string, unknown>,
-            existing?.updated_at || null
-          )
-        }
+      const occurrenceDate = getVirtualOccurrenceDate(id)
+      const existing = await selectRow<AgendaBlock>('agenda_blocks', originalId)
+      if (!existing) throw new Error('Agenda block not found')
+
+      assertValidBlock({
+        date: (updates.date as string) ?? occurrenceDate ?? existing.date,
+        start_time: (updates.start_time as string) ?? existing.start_time,
+        end_time: (updates.end_time as string) ?? existing.end_time,
+        all_day: (updates.all_day as boolean) ?? existing.all_day ?? false,
+        recurrence: (updates.recurrence as AgendaRecurrenceLike | null | undefined) ??
+          (existing.recurrence as AgendaRecurrenceLike | null),
       })
+
+      if (occurrenceDate && existing.recurrence) {
+        // Editing one occurrence splits it off: the series gains an
+        // exception for this date and a standalone block carries the edit.
+        // No schema change — exceptions live in the recurrence JSON.
+        const standaloneId = await deterministicAgendaOccurrenceId(originalId, occurrenceDate)
+        const recurrence = existing.recurrence as AgendaRecurrenceLike
+        const nextRecurrence = {
+          ...recurrence,
+          exceptions: [...new Set([...(recurrence.exceptions ?? []), occurrenceDate])],
+        }
+        const now = new Date().toISOString()
+        const standalone = {
+          ...existing,
+          ...updates,
+          id: standaloneId,
+          date: (updates.date as string) ?? occurrenceDate,
+          recurrence: null,
+          deleted_at: null,
+          created_at: now,
+          updated_at: now,
+        }
+        await updateRow('agenda_blocks', originalId, { recurrence: nextRecurrence })
+        await upsertRow('agenda_blocks', standalone as unknown as Record<string, unknown>, 'id')
+        return
+      }
+
+      await updateRow('agenda_blocks', originalId, updates)
     },
     onMutate: async ({ id, updates }) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
-      const originalId = getActualBlockId(id)
       qc.setQueryData<AnyItem[]>(queryKey, old =>
-        (old ?? []).map(b =>
-          b.id === id || getActualBlockId(b.id) === originalId ? { ...b, ...updates } : b
-        )
+        (old ?? []).map(b => (b.id === id ? { ...b, ...updates } : b))
       )
       return { previous }
     },
@@ -122,23 +158,27 @@ export function useAgendaMutations(date: string) {
   const deleteBlock = useMutation({
     mutationFn: async (id: string) => {
       const originalId = getActualBlockId(id)
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.agenda_blocks, db.outbox], async () => {
-        await db.agenda_blocks.delete(originalId)
-        await enqueueOutboxItem(db, 'agenda_blocks', 'delete', originalId, {
-          id: originalId,
-          deleted_at: now,
-          updated_at: now,
-        })
-      })
+      const occurrenceDate = getVirtualOccurrenceDate(id)
+      const existing = await selectRow<AgendaBlock>('agenda_blocks', originalId)
+      if (!existing) return
+
+      if (occurrenceDate && existing.recurrence) {
+        // Deleting one occurrence adds an exception; the series survives.
+        const recurrence = existing.recurrence as AgendaRecurrenceLike
+        const nextRecurrence = {
+          ...recurrence,
+          exceptions: [...new Set([...(recurrence.exceptions ?? []), occurrenceDate])],
+        }
+        await updateRow('agenda_blocks', originalId, { recurrence: nextRecurrence })
+        return
+      }
+
+      await softDeleteRow('agenda_blocks', originalId)
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
-      const originalId = getActualBlockId(id)
-      qc.setQueryData<AnyItem[]>(queryKey, old =>
-        (old ?? []).filter(b => b.id !== id && getActualBlockId(b.id) !== originalId)
-      )
+      qc.setQueryData<AnyItem[]>(queryKey, old => (old ?? []).filter(b => b.id !== id))
       return { previous }
     },
     onError: (_err, _vars, ctx) => {

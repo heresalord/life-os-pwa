@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { Trash2, GripVertical, Repeat, Pencil } from 'lucide-react'
-import type { AgendaBlock as AgendaBlockType } from '../../db/schema'
+import type { AgendaBlock as AgendaBlockType } from '../../types/models'
 import type { DraggableProvidedDragHandleProps } from '@hello-pangea/dnd'
 import { useNowMinutes } from '../../hooks/useNowMinutes'
 import { EditBlockModal } from './AddBlockModal'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
 
 interface AgendaBlockProps {
   block: AgendaBlockType
@@ -20,6 +21,7 @@ function toMins(t: string) {
 }
 
 export function AgendaBlock({ block, onDelete, onEdit, dragHandleProps }: AgendaBlockProps) {
+  const { t, formatTime: formatClock } = useTranslation()
   const [swiped, setSwiped] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
   const touchStartX = useRef<number | null>(null)
@@ -42,18 +44,16 @@ export function AgendaBlock({ block, onDelete, onEdit, dragHandleProps }: Agenda
   }
   const handleTouchEnd = () => { touchStartX.current = null }
 
-  const formatTime = (t: string) => {
-    const [h, m] = t.split(':')
-    const hr   = parseInt(h)
-    const ampm = hr >= 12 ? 'PM' : 'AM'
-    return `${hr % 12 || 12}:${m} ${ampm}`
+  const formatTime = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    return formatClock(new Date(2000, 0, 1, h, m))
   }
 
   const getDuration = () => {
     const mins = endMins - startMins
-    if (mins < 60) return `${mins}m`
+    if (mins < 60) return t('core.agenda.duration_minutes', { count: mins })
     const h = Math.floor(mins / 60), m = mins % 60
-    return m > 0 ? `${h}h ${m}m` : `${h}h`
+    return m > 0 ? t('core.agenda.duration_hours_minutes', { hours: h, minutes: m }) : t('core.agenda.duration_hours', { hours: h })
   }
 
   const handleBlockClick = () => {
@@ -76,8 +76,8 @@ export function AgendaBlock({ block, onDelete, onEdit, dragHandleProps }: Agenda
       )}>
         {/* Swipe delete background */}
         <div className="absolute inset-y-0 right-0 flex items-center justify-end bg-danger/20 px-4 w-full">
-          <button onClick={() => onDelete(block.id)}
-            className="p-2 text-danger hover:bg-danger/10 rounded-full transition-colors cursor-pointer">
+          <button type="button" aria-label={t('core.agenda.delete_block_named', { name: block.description })} onClick={() => onDelete(block.id)}
+            className="p-2 min-h-11 min-w-11 flex items-center justify-center text-danger hover:bg-danger/10 rounded-full transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-accent">
             <Trash2 size={18} />
           </button>
         </div>
@@ -107,8 +107,8 @@ export function AgendaBlock({ block, onDelete, onEdit, dragHandleProps }: Agenda
           {/* Time column or All Day badge */}
           {isAllDay ? (
             <div className="w-24 flex-shrink-0 flex items-center pr-2 border-r border-border/50 mr-1">
-              <span className="text-[10px] font-bold text-accent bg-accent/10 border border-accent/15 px-2 py-0.5 rounded-lg flex-shrink-0 uppercase tracking-wider">
-                All Day
+              <span className="text-xs font-bold text-accent bg-accent/10 border border-accent/15 px-2 py-0.5 rounded-lg flex-shrink-0 uppercase tracking-wider">
+                {t('core.agenda.all_day')}
               </span>
             </div>
           ) : (
@@ -127,21 +127,30 @@ export function AgendaBlock({ block, onDelete, onEdit, dragHandleProps }: Agenda
                 {block.description}
               </span>
               {isActive && (
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-accent/20 text-accent flex-shrink-0 animate-pulse">
-                  NOW
+                <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-accent/20 text-accent flex-shrink-0 animate-pulse">
+                  {t('core.agenda.now')}
                 </span>
               )}
               {block.recurrence && (
-                <span className="text-text-muted/70 flex items-center gap-1 text-[11px]" title={`Repeats: ${(block.recurrence as any).type}`}>
+                <span className="text-text-muted/70 flex items-center gap-1 text-xs" title={t('core.agenda.repeats_label', { kind: t(`core.agenda.repeat_kind_${(block.recurrence as any).type}`) })}>
                   <Repeat size={11} className="stroke-[2.5]" />
                 </span>
               )}
             </div>
             <span className="text-xs text-text-muted mt-0.5">
-              {isAllDay ? 'All-day event' : getDuration()}
+              {isAllDay ? t('core.agenda.all_day_event') : getDuration()}
             </span>
           </div>
 
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onDelete(block.id) }}
+            className="w-11 h-11 rounded-lg text-text-muted hover:text-danger hover:bg-danger/10 flex items-center justify-center opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 shrink-0 focus-visible:outline-2 focus-visible:outline-accent"
+            aria-label={t('core.agenda.delete_block_named', { name: block.description })}
+            title={t('common.delete')}
+          >
+            <Trash2 size={13} />
+          </button>
           {/* Quick Edit icon */}
           <button
             type="button"
@@ -149,8 +158,9 @@ export function AgendaBlock({ block, onDelete, onEdit, dragHandleProps }: Agenda
               e.stopPropagation()
               handleBlockClick()
             }}
-            className="w-7 h-7 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 flex items-center justify-center opacity-0 group-hover:opacity-100 sm:transition-opacity shrink-0"
-            title="Edit block"
+            className="w-11 h-11 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 flex items-center justify-center opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 sm:transition-opacity shrink-0 focus-visible:outline-2 focus-visible:outline-accent"
+            aria-label={t('core.agenda.edit_block_named', { name: block.description })}
+            title={t('core.agenda.edit_block')}
           >
             <Pencil size={13} />
           </button>

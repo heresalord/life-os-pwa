@@ -4,17 +4,16 @@ import { useAuth } from '../../hooks/useAuth'
 import { useAppStore } from '../../store/useAppStore'
 import { userSettingsApi } from '../../api/userSettings'
 import { userProfilesApi } from '../../api/userProfiles'
-import { useDb } from '../../db/DbContext'
-import type { UserProfile } from '../../db/schema'
+import { useTranslation } from '../../i18n'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 import { supabase as supa } from '../../lib/supabase'
 const sbAny = supa as any
 
 export function OnboardingFlow() {
-  const db = useDb()
   const { user, profile, refreshProfile } = useAuth()
   const navigate = useNavigate()
   const { setTimezone: setStoreTimezone, setTheme } = useAppStore()
+  const { t, locale, setLocale, formatNumber } = useTranslation()
 
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(false)
@@ -43,6 +42,7 @@ export function OnboardingFlow() {
         night_reminder_time: nightTime,
         notifications_enabled: false,
         theme: 'light',
+        locale,
       })
 
       // 2. Update profile — if the trigger hasn't created it yet, insert it
@@ -62,30 +62,17 @@ export function OnboardingFlow() {
         }, { onConflict: 'id' })
       }
 
-      // 3. Write the updated profile straight into the Dexie cache so that
-      //    refreshProfile() reads onboarded=true from cache immediately,
-      //    instead of returning the stale cached row and doing a slow
-      //    background re-sync that would send us back to /onboarding.
-      const updatedProfile: UserProfile = {
-        ...(profile ?? ({} as UserProfile)),
-        id: user.id,
-        display_name: name.trim(),
-        timezone,
-        onboarded: true,
-      }
-      await db.user_profiles.put(updatedProfile)
-
-      // 4. Apply timezone + theme locally
+      // 3. Apply timezone + theme locally
       setStoreTimezone(timezone)
       setTheme('light')
 
-      // 5. Refresh profile in auth state — now reads the correct cached row
+      // 4. Refresh profile in auth state from Supabase
       await refreshProfile()
 
       navigate('/', { replace: true })
     } catch (err) {
       console.error('Onboarding error:', err)
-      setError('Something went wrong. Please try again.')
+      setError(t('shell.onboarding.error'))
     } finally {
       setLoading(false)
     }
@@ -100,15 +87,30 @@ export function OnboardingFlow() {
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">
             <h1 className="text-2xl font-display text-accent">Kairo</h1>
-            <span className="text-text-muted text-sm">Step {step} of 5</span>
+            <span className="text-text-muted text-sm">{t('shell.onboarding.step', { step: formatNumber(step), total: formatNumber(5) })}</span>
           </div>
-          <div className="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden">
+          <div className="w-full bg-surface-2 rounded-full h-1.5 overflow-hidden" role="progressbar" aria-label={t('shell.onboarding.progress')} aria-valuemin={1} aria-valuemax={5} aria-valuenow={step}>
             <div className="bg-accent h-full rounded-full transition-all duration-300" style={{ width: `${(step / 5) * 100}%` }} />
           </div>
         </div>
 
+        <div role="group" aria-label={t('shell.auth.language')} className="flex items-center gap-1 mb-6 rounded-xl bg-surface-2 border border-border p-1 w-fit">
+          {(['en', 'fr'] as const).map(code => (
+            <button
+              key={code}
+              type="button"
+              lang={code}
+              aria-pressed={locale === code}
+              onClick={() => setLocale(code)}
+              className={`min-h-[44px] px-3 rounded-lg text-xs font-semibold transition-colors ${locale === code ? 'bg-accent text-bg' : 'text-text-secondary hover:text-text'}`}
+            >
+              {code === 'en' ? 'English' : 'Français'}
+            </button>
+          ))}
+        </div>
+
         {error && (
-          <div className="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-xl text-sm text-danger">
+          <div role="alert" className="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-xl text-sm text-danger">
             {error}
           </div>
         )}
@@ -116,15 +118,15 @@ export function OnboardingFlow() {
         {step === 1 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg text-text font-medium mb-1">What should we call you?</h2>
-              <p className="text-text-secondary text-sm mb-4">A friendly name for your dashboard.</p>
-              <input type="text" value={name} onChange={e => setName(e.target.value)}
-                placeholder="Your name" autoFocus
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+              <h2 className="text-lg text-text font-medium mb-1">{t('shell.onboarding.name_title')}</h2>
+              <p className="text-text-secondary text-sm mb-4">{t('shell.onboarding.name_subtitle')}</p>
+              <input id="onboarding-name" type="text" autoComplete="name" value={name} onChange={e => setName(e.target.value)}
+                placeholder={t('shell.onboarding.name_placeholder')} autoFocus aria-label={t('shell.onboarding.name_title')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
             </div>
             <button onClick={() => name.trim() && setStep(2)} disabled={!name.trim()}
-              className="w-full bg-accent text-bg font-medium rounded-xl py-3 hover:bg-accent-dim transition-colors disabled:opacity-50">
-              Continue
+              className="w-full bg-accent text-bg font-medium rounded-xl py-3 min-h-[44px] hover:bg-accent-dim transition-colors disabled:opacity-50">
+              {t('shell.onboarding.continue')}
             </button>
           </div>
         )}
@@ -132,16 +134,16 @@ export function OnboardingFlow() {
         {step === 2 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg text-text font-medium mb-1">Your timezone</h2>
-              <p className="text-text-secondary text-sm mb-4">Used for daily task carry-overs and reminders.</p>
-              <input type="text" value={timezone} onChange={e => setTimezone(e.target.value)}
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
-              <p className="text-text-muted text-xs mt-2">Auto-detected — edit if incorrect.</p>
+              <h2 className="text-lg text-text font-medium mb-1">{t('shell.onboarding.timezone_title')}</h2>
+              <p className="text-text-secondary text-sm mb-4">{t('shell.onboarding.timezone_subtitle')}</p>
+              <input id="onboarding-timezone" type="text" aria-label={t('shell.onboarding.timezone_title')} value={timezone} onChange={e => setTimezone(e.target.value)}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
+              <p className="text-text-muted text-xs mt-2">{t('shell.onboarding.timezone_hint')}</p>
             </div>
             <div className="flex gap-3">
-              <button onClick={() => setStep(1)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 hover:bg-muted transition-colors">Back</button>
+              <button onClick={() => setStep(1)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 min-h-[44px] hover:bg-muted transition-colors">{t('common.back')}</button>
               <button onClick={() => timezone.trim() && setStep(3)} disabled={!timezone.trim()}
-                className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 hover:bg-accent-dim transition-colors disabled:opacity-50">Continue</button>
+                className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 min-h-[44px] hover:bg-accent-dim transition-colors disabled:opacity-50">{t('shell.onboarding.continue')}</button>
             </div>
           </div>
         )}
@@ -149,18 +151,18 @@ export function OnboardingFlow() {
         {step === 3 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg text-text font-medium mb-1">Currency selection</h2>
-              <p className="text-text-secondary text-sm mb-4">Choose your primary currency for transactions and accounts.</p>
+              <h2 className="text-lg text-text font-medium mb-1">{t('shell.onboarding.currency_title')}</h2>
+              <p className="text-text-secondary text-sm mb-4">{t('shell.onboarding.currency_subtitle')}</p>
               <div>
-                <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">Currency</label>
-                <input type="text" value={currency} onChange={e => setCurrency(e.target.value.toUpperCase())} maxLength={3}
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none text-center uppercase font-medium" />
+                <label htmlFor="onboarding-currency" className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('shell.onboarding.currency_label')}</label>
+                <input id="onboarding-currency" type="text" value={currency} onChange={e => setCurrency(e.target.value.toUpperCase())} maxLength={3}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent text-center uppercase font-medium" />
               </div>
             </div>
             <div className="flex gap-3">
-              <button onClick={() => setStep(2)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 hover:bg-muted transition-colors">Back</button>
+              <button onClick={() => setStep(2)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 min-h-[44px] hover:bg-muted transition-colors">{t('common.back')}</button>
               <button onClick={() => currency && setStep(4)} disabled={!currency}
-                className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 hover:bg-accent-dim transition-colors disabled:opacity-50">Continue</button>
+                className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 min-h-[44px] hover:bg-accent-dim transition-colors disabled:opacity-50">{t('shell.onboarding.continue')}</button>
             </div>
           </div>
         )}
@@ -168,14 +170,14 @@ export function OnboardingFlow() {
         {step === 4 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg text-text font-medium mb-1">Morning Ritual</h2>
-              <p className="text-text-secondary text-sm mb-4">When do you want a gentle reminder to start your day?</p>
-              <input type="time" value={morningTime} onChange={e => setMorningTime(e.target.value)}
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none text-xl text-center" />
+              <h2 className="text-lg text-text font-medium mb-1">{t('shell.onboarding.morning_title')}</h2>
+              <p className="text-text-secondary text-sm mb-4">{t('shell.onboarding.morning_subtitle')}</p>
+              <input id="onboarding-morning-time" type="time" aria-label={t('shell.onboarding.morning_title')} value={morningTime} onChange={e => setMorningTime(e.target.value)}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent text-xl text-center" />
             </div>
             <div className="flex gap-3">
-              <button onClick={() => setStep(3)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 hover:bg-muted transition-colors">Back</button>
-              <button onClick={() => setStep(5)} className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 hover:bg-accent-dim transition-colors">Continue</button>
+              <button onClick={() => setStep(3)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 min-h-[44px] hover:bg-muted transition-colors">{t('common.back')}</button>
+              <button onClick={() => setStep(5)} className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 min-h-[44px] hover:bg-accent-dim transition-colors">{t('shell.onboarding.continue')}</button>
             </div>
           </div>
         )}
@@ -183,26 +185,26 @@ export function OnboardingFlow() {
         {step === 5 && (
           <div className="space-y-6">
             <div>
-              <h2 className="text-lg text-text font-medium mb-1">Evening Review</h2>
-              <p className="text-text-secondary text-sm mb-4">When do you want a reminder to reflect on your day?</p>
-              <input type="time" value={nightTime} onChange={e => setNightTime(e.target.value)}
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none text-xl text-center" />
+              <h2 className="text-lg text-text font-medium mb-1">{t('shell.onboarding.evening_title')}</h2>
+              <p className="text-text-secondary text-sm mb-4">{t('shell.onboarding.evening_subtitle')}</p>
+              <input id="onboarding-night-time" type="time" aria-label={t('shell.onboarding.evening_title')} value={nightTime} onChange={e => setNightTime(e.target.value)}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent text-xl text-center" />
             </div>
 
             {isIOS && (
               <div className="bg-info/10 border border-info/30 p-4 rounded-xl">
-                <p className="text-info text-sm font-medium mb-1">Using iPhone or iPad?</p>
+                <p className="text-info text-sm font-medium mb-1">{t('shell.onboarding.ios_title')}</p>
                 <p className="text-info/80 text-xs leading-relaxed">
-                  Tap <strong>Share →</strong> <strong>"Add to Home Screen"</strong> for the best experience and to enable push notifications.
+                  {t('shell.onboarding.ios_body')}
                 </p>
               </div>
             )}
 
             <div className="flex gap-3">
-              <button onClick={() => setStep(4)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 hover:bg-muted transition-colors">Back</button>
-              <button onClick={handleComplete} disabled={loading}
-                className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 hover:bg-accent-dim transition-colors disabled:opacity-50">
-                {loading ? 'Setting up…' : 'Start using Kairo'}
+              <button onClick={() => setStep(4)} className="flex-1 bg-surface-2 text-text font-medium rounded-xl py-3 min-h-[44px] hover:bg-muted transition-colors">{t('common.back')}</button>
+              <button onClick={handleComplete} disabled={loading} aria-label={loading ? t('shell.onboarding.setting_up') : t('shell.onboarding.start')}
+                className="flex-[2] bg-accent text-bg font-medium rounded-xl py-3 min-h-[44px] hover:bg-accent-dim transition-colors disabled:opacity-50">
+                {loading ? t('shell.onboarding.setting_up') : t('shell.onboarding.start')}
               </button>
             </div>
           </div>

@@ -22,10 +22,12 @@ import { findUserByUsername, type PublicUserProfile } from '../../api/friends'
 import { getOrCreateDirectConversation } from '../../api/messages'
 import { UsernameModal } from '../../components/social/UsernameModal'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { useTranslation } from '../../i18n'
 
 type Tab = 'friends' | 'requests' | 'add'
 
 export function FriendsPage() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { profile } = useAuth()
@@ -53,7 +55,6 @@ export function FriendsPage() {
   const [bannerNotice, setBannerNotice] = useState<string | null>(null)
 
   const hasUsername = !!profile?.username
-  const isOnline = navigator.onLine
 
   const showNotice = (msg: string) => {
     setBannerNotice(msg)
@@ -68,11 +69,6 @@ export function FriendsPage() {
   // Handle exact username search
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!isOnline) {
-      setSearchError('Searching requires an internet connection')
-      return
-    }
-
     const clean = searchQuery.toLowerCase().replace('@', '').trim()
     if (!clean) return
 
@@ -85,10 +81,11 @@ export function FriendsPage() {
       if (found) {
         setSearchResult(found)
       } else {
-        setSearchError(`No user found with username "@${clean}"`)
+        setSearchError(t('domains.friends.noUserFound', { username: clean }))
       }
     } catch (err: unknown) {
-      setSearchError((err as Error)?.message || 'Failed to search for user')
+      console.error('[Friends] Search error:', err)
+        setSearchError(t('domains.friends.searchFailed'))
     } finally {
       setSearching(false)
     }
@@ -104,14 +101,15 @@ export function FriendsPage() {
     try {
       const res = await sendRequest.mutateAsync(targetId)
       if (res.auto_accepted) {
-        showNotice('Friend request accepted! You are now friends.')
+        showNotice(t('domains.friends.requestAcceptedNotice'))
       } else {
-        showNotice('Friend request sent!')
+        showNotice(t('domains.friends.requestSentNotice'))
       }
       setSearchResult(null)
       setSearchQuery('')
     } catch (err: unknown) {
-      showNotice((err as Error)?.message || 'Failed to send friend request')
+      console.error('[Friends] Send request error:', err)
+      showNotice(t('domains.friends.sendRequestFailed'))
     }
   }
 
@@ -133,14 +131,16 @@ export function FriendsPage() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => navigate(-1)}
-            className="p-2 rounded-xl text-text-muted hover:text-text hover:bg-surface border border-border transition-colors"
+            aria-label={t('common.back')}
+            title={t('common.back')}
+            className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-xl text-text-muted hover:text-text hover:bg-surface border border-border transition-colors"
           >
             <ArrowLeft size={16} />
           </button>
           <div>
-            <h1 className="text-xl font-bold text-text">Friends & Social</h1>
+            <h1 className="text-xl font-bold text-text">{t('domains.friends.title')}</h1>
             <p className="text-xs text-text-muted">
-              Connect with friends to share notes and tasks
+              {t('domains.friends.subtitle')}
             </p>
           </div>
         </div>
@@ -151,30 +151,25 @@ export function FriendsPage() {
             className="px-3 py-1.5 rounded-xl bg-accent/10 border border-accent/20 text-accent text-xs font-medium hover:bg-accent/20 transition-colors flex items-center gap-1.5"
           >
             <AtSign size={13} />
-            <span>Set Username</span>
+            <span>{t('domains.friends.setUsername')}</span>
           </button>
         )}
       </div>
 
-      {/* Offline notice */}
-      {!isOnline && (
-        <div className="p-3 bg-warning/10 border border-warning/30 rounded-xl text-xs text-warning flex items-center gap-2">
-          <AlertCircle size={14} className="flex-shrink-0" />
-          <span>You are offline. Showing cached friends list. Actions require an internet connection.</span>
-        </div>
-      )}
-
       {/* Action notice banner */}
       {bannerNotice && (
-        <div className="p-3 bg-accent/10 border border-accent/30 rounded-xl text-xs text-accent flex items-center gap-2 animate-fade-in">
+        <div role="status" aria-live="polite" className="p-3 bg-accent/10 border border-accent/30 rounded-xl text-xs text-accent flex items-center gap-2 animate-fade-in">
           <CheckCircle2 size={14} className="flex-shrink-0" />
           <span>{bannerNotice}</span>
         </div>
       )}
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 p-1 bg-surface border border-border rounded-2xl">
+      <div role="tablist" aria-label={t('domains.friends.title')} className="flex items-center gap-2 p-1 bg-surface border border-border rounded-2xl">
         <button
+          role="tab"
+          aria-selected={activeTab === 'friends'}
+          aria-label={t('domains.friends.friendsTabLabel', { count: friends.length })}
           onClick={() => handleTabChange('friends')}
           className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 ${
             activeTab === 'friends'
@@ -183,13 +178,16 @@ export function FriendsPage() {
           }`}
         >
           <Users size={14} />
-          <span>Friends</span>
-          <span className="text-[11px] px-1.5 py-0.2 bg-surface rounded-full text-text-secondary border border-border">
+          <span className="break-words text-center">{t('domains.friends.tabFriends')}</span>
+          <span className="text-xs px-1.5 py-0.2 bg-surface rounded-full text-text-secondary border border-border">
             {friends.length}
           </span>
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'requests'}
+          aria-label={t('domains.friends.requestsTabLabel', { count: requests.incoming.length })}
           onClick={() => handleTabChange('requests')}
           className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 relative ${
             activeTab === 'requests'
@@ -198,15 +196,17 @@ export function FriendsPage() {
           }`}
         >
           <Inbox size={14} />
-          <span>Requests</span>
+          <span className="break-words text-center">{t('domains.friends.tabRequests')}</span>
           {requests.incoming.length > 0 && (
-            <span className="w-4 h-4 rounded-full bg-accent text-white text-[10px] font-bold flex items-center justify-center">
+            <span className="w-4 h-4 rounded-full bg-accent text-white text-xs font-bold flex items-center justify-center">
               {requests.incoming.length}
             </span>
           )}
         </button>
 
         <button
+          role="tab"
+          aria-selected={activeTab === 'add'}
           onClick={() => handleTabChange('add')}
           className={`flex-1 py-2 px-3 rounded-xl text-xs font-medium transition-colors flex items-center justify-center gap-2 ${
             activeTab === 'add'
@@ -215,7 +215,7 @@ export function FriendsPage() {
           }`}
         >
           <UserPlus size={14} />
-          <span>Add Friend</span>
+          <span className="break-words text-center">{t('domains.friends.tabAdd')}</span>
         </button>
       </div>
 
@@ -223,16 +223,16 @@ export function FriendsPage() {
       {activeTab === 'friends' && (
         <div className="space-y-3">
           {loadingFriends ? (
-            <div className="p-8 text-center text-xs text-text-muted">Loading friends…</div>
+            <div role="status" className="p-8 text-center text-xs text-text-muted">{t('domains.friends.loadingFriends')}</div>
           ) : friends.length === 0 ? (
             <div className="p-12 bg-surface border border-border rounded-2xl text-center space-y-3">
               <div className="w-12 h-12 rounded-full bg-surface-2 flex items-center justify-center mx-auto text-text-muted">
                 <Users size={22} />
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-text">No friends connected yet</p>
+                <p className="text-sm font-semibold text-text">{t('domains.friends.noFriendsTitle')}</p>
                 <p className="text-xs text-text-muted max-w-xs mx-auto">
-                  Add friends by username or share your invite link to collaborate.
+                  {t('domains.friends.noFriendsBody')}
                 </p>
               </div>
               <button
@@ -240,7 +240,7 @@ export function FriendsPage() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors shadow-sm"
               >
                 <UserPlus size={14} />
-                <span>Find Someone</span>
+                <span>{t('domains.friends.findSomeone')}</span>
               </button>
             </div>
           ) : (
@@ -271,25 +271,26 @@ export function FriendsPage() {
                           const convId = await getOrCreateDirectConversation(friend.id)
                           navigate(`/messages/${convId}`)
                         } catch (err: unknown) {
-                          showNotice((err as Error)?.message || 'Failed to open chat')
+                          console.error('[Friends] Open chat error:', err)
+                          showNotice(t('domains.friends.openChatFailed'))
                         }
                       }}
-                      title="Message friend"
-                      className="p-2 rounded-xl text-accent hover:bg-accent/10 transition-colors"
+                      title={t('domains.friends.messageFriend', { name: friend.display_name || friend.username })} aria-label={t('domains.friends.messageFriend', { name: friend.display_name || friend.username })}
+                      className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-xl text-accent hover:bg-accent/10 transition-colors"
                     >
                       <MessageSquare size={15} />
                     </button>
                     <button
                       onClick={() => setConfirmRemoveId(friend.id)}
-                      title="Remove friend"
-                      className="p-2 rounded-xl text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+                      title={t('domains.friends.removeFriend', { name: friend.display_name || friend.username })} aria-label={t('domains.friends.removeFriend', { name: friend.display_name || friend.username })}
+                      className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-xl text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
                     >
                       <UserMinus size={15} />
                     </button>
                     <button
                       onClick={() => setConfirmBlockId(friend.id)}
-                      title="Block user"
-                      className="p-2 rounded-xl text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+                      title={t('domains.friends.blockUser', { name: friend.display_name || friend.username })} aria-label={t('domains.friends.blockUser', { name: friend.display_name || friend.username })}
+                      className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-xl text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
                     >
                       <Ban size={15} />
                     </button>
@@ -307,11 +308,11 @@ export function FriendsPage() {
           {/* Incoming */}
           <div className="space-y-2">
             <h3 className="text-xs font-semibold text-text uppercase tracking-wider px-1">
-              Incoming Requests ({requests.incoming.length})
+              {t('domains.friends.incomingRequests', { count: requests.incoming.length })}
             </h3>
             {requests.incoming.length === 0 ? (
               <div className="p-6 bg-surface border border-border rounded-2xl text-center text-xs text-text-muted">
-                No incoming friend requests.
+                {t('domains.friends.noIncoming')}
               </div>
             ) : (
               requests.incoming.map(req => (
@@ -337,16 +338,16 @@ export function FriendsPage() {
                     <button
                       onClick={() => respondRequest.mutate({ requestId: req.id, accept: true })}
                       disabled={respondRequest.isPending}
-                      className="p-2 rounded-xl bg-success text-white hover:bg-success/90 transition-colors shadow-sm"
-                      title="Accept"
+                      className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-xl bg-success text-white hover:bg-success/90 transition-colors shadow-sm"
+                      title={t('domains.friends.acceptRequest', { name: req.sender?.display_name || req.sender?.username || t('domains.friends.unknownUser') })} aria-label={t('domains.friends.acceptRequest', { name: req.sender?.display_name || req.sender?.username || t('domains.friends.unknownUser') })}
                     >
                       <Check size={14} />
                     </button>
                     <button
                       onClick={() => respondRequest.mutate({ requestId: req.id, accept: false })}
                       disabled={respondRequest.isPending}
-                      className="p-2 rounded-xl bg-surface-2 border border-border text-text-muted hover:text-danger transition-colors"
-                      title="Decline"
+                      className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-xl bg-surface-2 border border-border text-text-muted hover:text-danger transition-colors"
+                      title={t('domains.friends.declineRequest', { name: req.sender?.display_name || req.sender?.username || t('domains.friends.unknownUser') })} aria-label={t('domains.friends.declineRequest', { name: req.sender?.display_name || req.sender?.username || t('domains.friends.unknownUser') })}
                     >
                       <X size={14} />
                     </button>
@@ -359,11 +360,11 @@ export function FriendsPage() {
           {/* Outgoing */}
           <div className="space-y-2">
             <h3 className="text-xs font-semibold text-text uppercase tracking-wider px-1">
-              Sent Requests ({requests.outgoing.length})
+              {t('domains.friends.sentRequests', { count: requests.outgoing.length })}
             </h3>
             {requests.outgoing.length === 0 ? (
               <div className="p-6 bg-surface border border-border rounded-2xl text-center text-xs text-text-muted">
-                No pending sent requests.
+                {t('domains.friends.noSent')}
               </div>
             ) : (
               requests.outgoing.map(req => (
@@ -379,16 +380,17 @@ export function FriendsPage() {
                       <div className="text-xs font-medium text-text truncate">
                         @{req.recipient?.username}
                       </div>
-                      <div className="text-[11px] text-text-muted">Pending confirmation</div>
+                      <div className="text-xs text-text-muted">{t('domains.friends.pendingConfirmation')}</div>
                     </div>
                   </div>
 
                   <button
                     onClick={() => cancelRequest.mutate(req.id)}
                     disabled={cancelRequest.isPending}
-                    className="px-2.5 py-1.5 rounded-xl border border-border text-xs text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
+                    aria-label={t('domains.friends.cancelRequest', { name: req.recipient?.username || t('domains.friends.unknownUser') })}
+                    className="px-2.5 py-1.5 min-h-11 rounded-xl border border-border text-xs text-text-muted hover:text-danger hover:bg-danger/10 transition-colors"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 </div>
               ))
@@ -404,32 +406,32 @@ export function FriendsPage() {
           <div className="p-4 bg-surface border border-border rounded-2xl space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-semibold text-text">Your Invite Link</h3>
+                <h3 className="text-sm font-semibold text-text">{t('domains.friends.inviteLinkTitle')}</h3>
                 <p className="text-xs text-text-muted">
-                  Share your personal link for instant friend requests
+                  {t('domains.friends.inviteLinkBody')}
                 </p>
               </div>
-              <button
+              <button aria-label={copiedLink ? t('domains.friends.copied') : t('domains.friends.copyLink')}
                 onClick={handleCopyInviteLink}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent/10 border border-accent/20 text-accent text-xs font-medium hover:bg-accent/20 transition-colors"
               >
                 {copiedLink ? <Check size={13} /> : <Copy size={13} />}
-                <span>{copiedLink ? 'Copied!' : 'Copy Link'}</span>
+                <span>{copiedLink ? t('domains.friends.copied') : t('domains.friends.copyLink')}</span>
               </button>
             </div>
             <div className="text-xs text-text-muted font-mono bg-surface-2 px-3 py-2 rounded-xl border border-border/60 truncate">
               {profile?.username
                 ? `${window.location.origin}/add/${profile.username}`
-                : 'Set a username to activate your invite link'}
+                : t('domains.friends.inviteLinkInactive')}
             </div>
           </div>
 
           {/* Search by exact username */}
           <div className="p-4 bg-surface border border-border rounded-2xl space-y-4">
             <div>
-              <h3 className="text-sm font-semibold text-text">Find by Username</h3>
+              <h3 className="text-sm font-semibold text-text">{t('domains.friends.findByUsername')}</h3>
               <p className="text-xs text-text-muted">
-                Enter an exact username to send a connection request
+                {t('domains.friends.findByUsernameBody')}
               </p>
             </div>
 
@@ -440,20 +442,20 @@ export function FriendsPage() {
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value.toLowerCase())}
-                  placeholder="username"
-                  className="w-full bg-surface-2 border border-border rounded-xl pl-8 pr-20 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:border-accent"
+                  placeholder={t('domains.friends.usernamePlaceholder')} aria-label={t('domains.friends.usernameLabel')}
+                  className="w-full bg-surface-2 border border-border rounded-xl pl-8 pr-20 py-2 text-sm text-text placeholder:text-text-muted focus:border-accent"
                 />
-                <button
+                <button aria-label={searching ? t('domains.friends.searching') : t('domains.friends.find')}
                   type="submit"
                   disabled={searching || !searchQuery.trim()}
                   className="absolute right-1.5 top-1.5 px-3 py-1 rounded-lg bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
                 >
-                  {searching ? 'Searching…' : 'Find'}
+                  {searching ? t('domains.friends.searching') : t('domains.friends.find')}
                 </button>
               </div>
 
               {searchError && (
-                <div className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger flex items-center gap-2">
+                <div role="alert" className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger flex items-center gap-2">
                   <AlertCircle size={14} className="flex-shrink-0" />
                   <span>{searchError}</span>
                 </div>
@@ -478,12 +480,13 @@ export function FriendsPage() {
                 </div>
 
                 <button
+                  aria-label={t('domains.friends.connectWith', { name: searchResult.display_name || searchResult.username })}
                   onClick={() => handleSendRequest(searchResult.id)}
                   disabled={sendRequest.isPending}
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors shadow-sm disabled:opacity-50 flex-shrink-0"
                 >
                   <UserPlus size={14} />
-                  <span>Connect</span>
+                  <span>{t('domains.friends.connect')}</span>
                 </button>
               </div>
             )}
@@ -495,21 +498,21 @@ export function FriendsPage() {
       <UsernameModal
         open={usernameModalOpen}
         onClose={() => setUsernameModalOpen(false)}
-        onSuccess={(uname) => showNotice(`Username set to @${uname}!`)}
+        onSuccess={(uname) => showNotice(t('domains.friends.usernameSet', { username: uname }))}
       />
 
       {/* Remove Friend Confirmation Dialog */}
       <ConfirmDialog
         open={!!confirmRemoveId}
-        title="Remove Friend?"
-        message="This will disconnect your friendship. You can always reconnect later by sending a new request."
-        confirmLabel="Remove"
+        title={t('domains.friends.removeTitle')}
+        message={t('domains.friends.removeMessage')}
+        confirmLabel={t('common.remove')} cancelLabel={t('common.cancel')}
         danger
         onConfirm={async () => {
           if (!confirmRemoveId) return
           await removeFriend.mutateAsync(confirmRemoveId)
           setConfirmRemoveId(null)
-          showNotice('Friend removed')
+          showNotice(t('domains.friends.friendRemoved'))
         }}
         onCancel={() => setConfirmRemoveId(null)}
       />
@@ -517,15 +520,15 @@ export function FriendsPage() {
       {/* Block User Confirmation Dialog */}
       <ConfirmDialog
         open={!!confirmBlockId}
-        title="Block User?"
-        message="This user will no longer be able to find you, send you friend requests, or message you. Any existing friendship will be removed."
-        confirmLabel="Block"
+        title={t('domains.friends.blockTitle')}
+        message={t('domains.friends.blockMessage')}
+        confirmLabel={t('domains.friends.blockConfirm')} cancelLabel={t('common.cancel')}
         danger
         onConfirm={async () => {
           if (!confirmBlockId) return
           await blockUser.mutateAsync(confirmBlockId)
           setConfirmBlockId(null)
-          showNotice('User blocked')
+          showNotice(t('domains.friends.userBlocked'))
         }}
         onCancel={() => setConfirmBlockId(null)}
       />

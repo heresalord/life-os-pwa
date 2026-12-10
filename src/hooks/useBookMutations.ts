@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
-import { enqueueOutboxItem } from '../lib/sync'
+import { insertRow, selectRow, selectRows, softDeleteRow, updateRow } from '../lib/online'
+import type { Book, Goal } from '../types/models'
 import { useAuth } from './useAuth'
 import { QK } from '../lib/queryKeys'
 
@@ -8,7 +8,6 @@ type AnyItem = { id: string; [key: string]: unknown }
 type BookStatus = 'reading' | 'to-read' | 'finished' | 'abandoned'
 
 export function useBookMutations() {
-  const db = useDb()
   const { user } = useAuth()
   const qc = useQueryClient()
   const queryKey = QK.books(user?.id ?? '')
@@ -27,7 +26,7 @@ export function useBookMutations() {
       source?: 'physical' | 'ebook' | 'audiobook' | 'library'
       shelves?: string[]
     }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const now = new Date().toISOString()
       const todayStr = now.split('T')[0]
       const book = {
@@ -56,11 +55,7 @@ export function useBookMutations() {
         created_at: now,
         updated_at: now,
       }
-      await db.transaction('rw', [db.books, db.outbox], async () => {
-        await db.books.add(book as Parameters<typeof db.books.add>[0])
-        await enqueueOutboxItem(db, 'books', 'insert', book.id, book, null)
-      })
-      return book
+      return insertRow<Book>('books', { ...book, deleted_at: null })
     },
     onMutate: async (payload) => {
       await qc.cancelQueries({ queryKey })
@@ -105,73 +100,47 @@ export function useBookMutations() {
   const updateBook = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
       const now = new Date().toISOString()
-      let addedGoalEvent = false
+      const previousBook = await selectRow<Book>('books', id)
+      const updated = await updateRow<Book>('books', id, updates)
 
-      await db.transaction('rw', [db.books, db.goals, db.goal_events, db.outbox], async () => {
-        const previousBook = await db.books.get(id)
-        const withTs = { ...updates, updated_at: now }
-        await db.books.update(id, withTs)
-        const updated = await db.books.get(id)
-        if (updated) {
-          await enqueueOutboxItem(
-            db,
-            'books',
-            'update',
-            id,
-            updated as unknown as Record<string, unknown>,
-            previousBook?.updated_at || null
-          )
+      // If book status transitions to finished, log progress on active reading goals
+      if (
+        previousBook &&
+        previousBook.status !== 'finished' &&
+        updates.status === 'finished' &&
+        user
+      ) {
+        const activeGoals = (
+          await selectRows<Goal>('goals', user.id, q => q.eq('state', 'active'))
+        ).filter(
+          g =>
+            g.tracker_type === 'target' &&
+            (g.name.toLowerCase().includes('book') || g.name.toLowerCase().includes('read'))
+        )
+        for (const g of activeGoals) {
+          await insertRow('goal_events', {
+            id: crypto.randomUUID(),
+            user_id: user.id,
+            goal_id: g.id,
+            sub_goal_id: null,
+            date: now.split('T')[0],
+            value: 1,
+            event_type: 'add',
+            note: `Finished reading: ${updated?.title || 'a book'}`,
+            new_state: null,
+            old_target: null,
+            new_target: null,
+            deleted_at: null,
+            created_at: now,
+            updated_at: now,
+          })
         }
-
-        // If book status transitions to finished, log progress on active reading goals
-        if (
-          previousBook &&
-          previousBook.status !== 'finished' &&
-          updates.status === 'finished' &&
-          user
-        ) {
-          const activeGoals = await db.goals
-            .where('state')
-            .equals('active')
-            .and(
-              g =>
-                !g.deleted_at &&
-                g.tracker_type === 'target' &&
-                (g.name.toLowerCase().includes('book') || g.name.toLowerCase().includes('read'))
-            )
-            .toArray()
-
-          if (activeGoals.length > 0) {
-            const nowStr = now.split('T')[0]
-            for (const g of activeGoals) {
-              const event = {
-                id: crypto.randomUUID(),
-                user_id: user.id,
-                goal_id: g.id,
-                sub_goal_id: null,
-                date: nowStr,
-                value: 1,
-                event_type: 'add',
-                note: `Finished reading: ${updated?.title || 'a book'}`,
-                new_state: null,
-                old_target: null,
-                new_target: null,
-                created_at: now,
-                updated_at: now,
-              }
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              await db.goal_events.add(event as any)
-              await enqueueOutboxItem(db, 'goal_events', 'insert', event.id, event, null)
-              addedGoalEvent = true
-            }
-          }
+        if (activeGoals.length > 0) {
+          qc.invalidateQueries({ queryKey: QK.goalEventsAll() })
+          qc.invalidateQueries({ queryKey: QK.goalsAll() })
         }
-      })
-
-      if (addedGoalEvent) {
-        qc.invalidateQueries({ queryKey: QK.goalEventsAll() })
-        qc.invalidateQueries({ queryKey: QK.goalsAll() })
       }
+      return updated
     },
     onMutate: async ({ id, updates }) => {
       await qc.cancelQueries({ queryKey })
@@ -196,15 +165,7 @@ export function useBookMutations() {
 
   const deleteBook = useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.books, db.outbox], async () => {
-        await db.books.delete(id)
-        await enqueueOutboxItem(db, 'books', 'delete', id, {
-          id,
-          deleted_at: now,
-          updated_at: now,
-        })
-      })
+      await softDeleteRow('books', id)
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey })

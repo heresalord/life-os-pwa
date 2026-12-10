@@ -3,12 +3,12 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './contexts/AuthContext'
 import { AuthGuard } from './components/auth/AuthGuard'
 import { AppShell } from './components/layout/AppShell'
-import { useOnlineStatus } from './hooks/useOnlineStatus'
 import { useAuth } from './hooks/useAuth'
 import { useCapacitorPush } from './hooks/useCapacitorPush'
 import { NotificationProvider } from './contexts/NotificationContext'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { WifiOff } from 'lucide-react'
+import { useTranslation } from './i18n'
+import { ToastHost } from './components/ui/ToastHost'
 
 const SignInPage = React.lazy(() => import('./pages/auth/SignInPage').then(m => ({ default: m.SignInPage })))
 const SignUpPage = React.lazy(() => import('./pages/auth/SignUpPage').then(m => ({ default: m.SignUpPage })))
@@ -36,12 +36,17 @@ const FriendsPage = React.lazy(() => import('./pages/friends/FriendsPage').then(
 const MessagesPage = React.lazy(() => import('./pages/messages/MessagesPage').then(m => ({ default: m.MessagesPage })))
 const ConversationPage = React.lazy(() => import('./pages/messages/ConversationPage').then(m => ({ default: m.ConversationPage })))
 const TrashPage = React.lazy(() => import('./pages/trash/TrashPage').then(m => ({ default: m.TrashPage })))
+const OAuthConsentPage = React.lazy(() => import('./pages/oauth/OAuthConsentPage').then(m => ({ default: m.OAuthConsentPage })))
+const ConnectedAgentsPage = React.lazy(() => import('./pages/settings/ConnectedAgentsPage').then(m => ({ default: m.ConnectedAgentsPage })))
 
-const LoadingFallback = () => (
-  <div className="min-h-screen flex items-center justify-center bg-bg">
-    <div className="w-8 h-8 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
-  </div>
-)
+const LoadingFallback = () => {
+  const { t } = useTranslation()
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-bg" role="status" aria-label={t('shell.common.loading_app')}>
+      <div className="w-8 h-8 border-2 border-accent/30 border-t-accent rounded-full animate-spin" aria-hidden="true" />
+    </div>
+  )
+}
 
 function PushNotificationManager() {
   const { user } = useAuth()
@@ -50,29 +55,18 @@ function PushNotificationManager() {
 }
 
 function App() {
-  const isOnline = useOnlineStatus()
 
   return (
     <ErrorBoundary>
       <AuthProvider>
         <PushNotificationManager />
         <BrowserRouter>
-          {/* Global offline banner */}
-          {!isOnline && (
-            <div
-              id="offline-banner"
-              className="fixed top-0 left-0 right-0 z-[100] bg-warning/20 border-b border-warning/40 text-warning text-xs text-center py-2 font-medium flex items-center justify-center gap-2"
-              style={{ paddingTop: 'env(safe-area-inset-top)' }}
-            >
-              <WifiOff size={12} /> Offline — changes will sync when you reconnect
-            </div>
-          )}
-
           <Suspense fallback={<LoadingFallback />}>
             <Routes>
               {/* Public auth routes */}
               <Route path="/signin" element={<SignInPage />} />
               <Route path="/signup" element={<SignUpPage />} />
+              <Route path="/oauth/consent" element={<OAuthConsentPage />} />
 
               {/* Protected routes — wrapped in AuthGuard then AppShell */}
               <Route element={<AuthGuard />}>
@@ -103,6 +97,7 @@ function App() {
                           <Route path="/notes"    element={<NotesPage />} />
                           <Route path="/search"   element={<SearchPage />} />
                           <Route path="/settings" element={<SettingsPage />} />
+                          <Route path="/settings/agents" element={<ConnectedAgentsPage />} />
                           <Route path="/profile"  element={<ProfilePage />} />
                           <Route path="/friends"  element={<FriendsPage />} />
                           <Route path="/messages" element={<MessagesPage />} />
@@ -120,6 +115,7 @@ function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>
+          <ToastHost />
         </BrowserRouter>
       </AuthProvider>
     </ErrorBoundary>

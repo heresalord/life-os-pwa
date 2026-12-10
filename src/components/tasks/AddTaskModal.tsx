@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useId, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Plus, X, CalendarDays, AlignLeft, Clock, Check } from 'lucide-react'
 import { useTaskMutations } from '../../hooks/useTaskMutations'
@@ -10,10 +10,10 @@ import { SheetSelect } from '../SheetSelect'
 type KanbanStatus = 'backlog' | 'todo' | 'in_progress' | 'done'
 
 const PRIORITIES = [
-  { value: 1, label: 'P1', title: 'Critical', cls: 'border-danger text-danger bg-danger/10 data-[sel=true]:bg-danger/20' },
-  { value: 2, label: 'P2', title: 'High',     cls: 'border-warning text-warning bg-warning/10 data-[sel=true]:bg-warning/20' },
-  { value: 3, label: 'P3', title: 'Medium',   cls: 'border-info text-info bg-info/10 data-[sel=true]:bg-info/20' },
-  { value: 4, label: 'P4', title: 'Low',      cls: 'border-border text-text-muted bg-surface-2 data-[sel=true]:bg-muted' },
+  { value: 1, label: 'P1', titleKey: 'core.priority.critical', cls: 'border-danger text-danger bg-danger/10 data-[sel=true]:bg-danger/20' },
+  { value: 2, label: 'P2', titleKey: 'core.priority.high',     cls: 'border-warning text-warning bg-warning/10 data-[sel=true]:bg-warning/20' },
+  { value: 3, label: 'P3', titleKey: 'core.priority.medium',   cls: 'border-info text-info bg-info/10 data-[sel=true]:bg-info/20' },
+  { value: 4, label: 'P4', titleKey: 'core.priority.low',      cls: 'border-border text-text-muted bg-surface-2 data-[sel=true]:bg-muted' },
 ]
 
 interface Props {
@@ -30,6 +30,7 @@ interface Props {
 
 export function AddTaskModal({ date, defaultKanbanStatus, onAdded, asFab, open: openProp, onOpenChange }: Props) {
   const { t } = useTranslation()
+  const uid = useId()
   const [openState, setOpenState] = useState(false)
   const isControlled = openProp !== undefined
   const open = isControlled ? openProp : openState
@@ -101,7 +102,7 @@ export function AddTaskModal({ date, defaultKanbanStatus, onAdded, asFab, open: 
               <Plus size={24} strokeWidth={2.5} />
             </button>
           ) : (
-            <button className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-xl text-text-secondary hover:text-text hover:border-text-muted transition-colors text-sm font-medium">
+            <button aria-label={t('tasks.add_task', 'Add Task')} className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-xl text-text-secondary hover:text-text hover:border-text-muted transition-colors text-sm font-medium">
               <Plus size={18} /> {t('tasks.add_task', 'Add Task')}
             </button>
           )}
@@ -115,7 +116,7 @@ export function AddTaskModal({ date, defaultKanbanStatus, onAdded, asFab, open: 
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
             <Dialog.Title className="text-base font-semibold text-text">{t('tasks.new_task', 'New Task')}</Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text transition-colors"><X size={18} /></Dialog.Close>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text transition-colors min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg"><X size={18} /></Dialog.Close>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -126,15 +127,16 @@ export function AddTaskModal({ date, defaultKanbanStatus, onAdded, asFab, open: 
               placeholder={t('tasks.placeholder', 'What needs to be done?')}
               value={title}
               onChange={e => setTitle(e.target.value)}
-              className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-accent focus:outline-none"
+              className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-accent"
             />
 
             {/* Priority */}
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('tasks.priority', 'Priority')}</label>
-              <div className="flex gap-2">
+              <span id={`${uid}-priority`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('tasks.priority', 'Priority')}</span>
+              <div role="group" aria-labelledby={`${uid}-priority`} className="flex gap-2">
                 {PRIORITIES.map(p => (
-                  <button key={p.value} type="button" title={p.title}
+                  <button key={p.value} type="button" title={t(p.titleKey)} aria-pressed={priority === p.value}
+                    aria-label={t('core.common.priority_named', { level: p.label, name: t(p.titleKey) })}
                     data-sel={priority === p.value ? 'true' : 'false'}
                     onClick={() => setPriority(priority === p.value ? null : p.value)}
                     className={`flex-1 py-2 rounded-lg text-sm font-semibold border transition-all ${p.cls} ${priority === p.value ? 'ring-2 ring-offset-1 ring-offset-surface' : 'opacity-60 hover:opacity-100'}`}>
@@ -146,43 +148,43 @@ export function AddTaskModal({ date, defaultKanbanStatus, onAdded, asFab, open: 
 
             {/* Due date row */}
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
+              <label htmlFor="add-task-due" className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
                 <CalendarDays size={12} /> {t('tasks.due_date', 'Due Date (optional)')}
               </label>
-              <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
-                className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+              <input id="add-task-due" type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
+                className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
             </div>
 
             {/* Time Block (optional) */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
+                <label htmlFor="add-task-start" className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
                   <Clock size={12} /> {t('tasks.start_time', 'Start Time (opt.)')}
                 </label>
-                <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                <input id="add-task-start" type="time" value={startTime} onChange={e => setStartTime(e.target.value)}
+                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
+                <label htmlFor="add-task-end" className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
                   <Clock size={12} /> {t('tasks.end_time', 'End Time (opt.)')}
                 </label>
-                <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                <input id="add-task-end" type="time" value={endTime} onChange={e => setEndTime(e.target.value)}
+                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
             </div>
             {startTime && endTime && startTime >= endTime && (
-              <p className="text-xs text-danger">{t('tasks.time_error_end', 'End time must be after start time.')}</p>
+              <p role="alert" className="text-xs text-danger">{t('tasks.time_error_end', 'End time must be after start time.')}</p>
             )}
             {!startTime && endTime && (
-              <p className="text-xs text-danger">{t('tasks.time_error_start', 'Start time is required if end time is specified.')}</p>
+              <p role="alert" className="text-xs text-danger">{t('tasks.time_error_start', 'Start time is required if end time is specified.')}</p>
             )}
 
             {/* Project Selection */}
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">
+              <label htmlFor={`${uid}-project`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">
                 {t('tasks.project', 'Project (optional)')}
               </label>
-              <SheetSelect
+              <SheetSelect id={`${uid}-project`}
                 label={t('tasks.project', 'Project')}
                 value={projectId}
                 onChange={setProjectId}
@@ -194,25 +196,25 @@ export function AddTaskModal({ date, defaultKanbanStatus, onAdded, asFab, open: 
             {/* Description (toggle) */}
             {showExtra ? (
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
+                <label htmlFor={`${uid}-description`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider flex items-center gap-1">
                   <AlignLeft size={12} /> {t('tasks.description', 'Description')}
                 </label>
-                <textarea
+                <textarea id={`${uid}-description`}
                   rows={2}
                   placeholder={t('tasks.description_placeholder', 'Add details…')}
                   value={description}
                   onChange={e => setDescription(e.target.value)}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-accent focus:outline-none resize-none text-sm"
+                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-accent resize-none text-sm"
                 />
               </div>
             ) : (
-              <button type="button" onClick={() => setShowExtra(true)}
-                className="text-xs text-text-muted hover:text-text flex items-center gap-2 transition-colors">
+              <button type="button" aria-expanded={showExtra} onClick={() => setShowExtra(true)}
+                className="text-xs text-text-muted hover:text-text flex items-center gap-2 transition-colors min-h-11 focus-visible:outline-2 focus-visible:outline-accent rounded-lg px-1">
                 <AlignLeft size={12} /> {t('tasks.add_description', 'Add description')}
               </button>
             )}
 
-            <button type="submit" disabled={!title.trim() || addTask.isPending || isTimeInvalid || justAdded}
+            <button aria-label={justAdded ? t('tasks.added', 'Added!') : addTask.isPending ? t('tasks.adding', 'Adding…') : t('tasks.add_task', 'Add Task')} type="submit" disabled={!title.trim() || addTask.isPending || isTimeInvalid || justAdded}
               className={`w-full font-medium rounded-xl py-3 transition-all duration-300 flex items-center justify-center gap-2 disabled:opacity-50 ${justAdded ? 'bg-success text-bg' : 'bg-accent text-bg hover:bg-accent-dim'}`}>
               {justAdded && <Check size={16} />}
               {justAdded ? t('tasks.added', 'Added!') : addTask.isPending ? t('tasks.adding', 'Adding…') : t('tasks.add_task', 'Add Task')}

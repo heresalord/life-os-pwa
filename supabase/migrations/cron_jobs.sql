@@ -1,41 +1,44 @@
-CREATE EXTENSION IF NOT EXISTS pg_cron;
-CREATE EXTENSION IF NOT EXISTS pg_net;
+-- Scheduled jobs. No secrets or project URLs live in job definitions:
+-- dispatch_edge_function() reads edge_function_base_url and
+-- internal_edge_secret from Supabase Vault (or internal_app_config).
+--
+-- Operator setup (once, with real values, outside Git):
+--   select vault.create_secret(
+--     'https://<project-ref>.supabase.co/functions/v1',
+--     'edge_function_base_url');
+--   select vault.create_secret('<internal-edge-secret>', 'internal_edge_secret');
+-- and set the same secret as INTERNAL_EDGE_SECRET on the Edge Functions.
+--
+-- send-notifications decides per user, in their timezone, whether a
+-- morning/evening/task/streak reminder is due, so it runs hourly.
+-- (The previous morning/night jobs posted {type: morning|night} to
+-- send-push, which requires explicit target users and therefore no-opped.)
 
--- Note: Replace YOUR_SUPABASE_PROJECT and YOUR_SERVICE_ROLE_KEY with actual values
--- (or read from Supabase Vault, as in 20261006_phase_c0_email_delivery.sql).
--- Never use the public anon key for send-push / send-notifications.
+create extension if not exists pg_cron;
+create extension if not exists pg_net;
 
--- Schedule morning push (8 AM GMT)
-SELECT cron.schedule(
-  'morning-push',
-  '0 8 * * *',
-  $$
-    SELECT net.http_post(
-        url:='https://YOUR_SUPABASE_PROJECT.functions.supabase.co/send-push',
-        headers:='{"Authorization": "Bearer YOUR_SERVICE_ROLE_KEY"}'::jsonb,
-        body:='{"type":"morning"}'::jsonb
-    ) as request_id;
-  $$
-);
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.unschedule(jobname)
+    from cron.job
+    where jobname in (
+      'morning-push', 'night-push',
+      'kairo-hourly-notifications', 'purge-expired-tombstones'
+    );
 
--- Schedule night push (8 PM GMT)
-SELECT cron.schedule(
-  'night-push',
-  '0 20 * * *',
-  $$
-    SELECT net.http_post(
-        url:='https://YOUR_SUPABASE_PROJECT.functions.supabase.co/send-push',
-        headers:='{"Authorization": "Bearer YOUR_SERVICE_ROLE_KEY"}'::jsonb,
-        body:='{"type":"night"}'::jsonb
-    ) as request_id;
-  $$
-);
+    perform cron.schedule(
+      'kairo-hourly-notifications',
+      '5 * * * *',
+      $job$select public.dispatch_edge_function('send-notifications', '{}'::jsonb);$job$
+    );
 
--- Daily 30-day soft-delete tombstone purge (3:00 AM UTC)
-SELECT cron.schedule(
-  'purge-expired-tombstones',
-  '0 3 * * *',
-  $$
-    SELECT public.purge_expired_tombstones();
-  $$
-);
+    perform cron.schedule(
+      'purge-expired-tombstones',
+      '0 3 * * *',
+      $job$select public.purge_expired_tombstones();$job$
+    );
+  end if;
+exception when others then
+  raise notice 'Skipping pg_cron scheduling: %', sqlerrm;
+end $$;

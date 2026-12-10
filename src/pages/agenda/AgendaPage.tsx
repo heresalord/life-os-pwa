@@ -11,9 +11,11 @@ import { AgendaTaskBlock } from '../../components/agenda/AgendaTaskBlock'
 import { AddBlockModal } from '../../components/agenda/AddBlockModal'
 import { EmptyState } from '../../components/EmptyState'
 import { CalendarDays, Clock, Play } from 'lucide-react'
-import type { AgendaBlock as AgendaBlockType, Task } from '../../db/schema'
+import type { AgendaBlock as AgendaBlockType, Task } from '../../types/models'
 import { PageSkeleton } from '../../components/Skeleton'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 
 
 type UnifiedScheduledItem =
@@ -26,7 +28,9 @@ function toMins(t: string) {
 }
 
 export function AgendaPage() {
+  const { t } = useTranslation()
   const { selectedDate } = useAppStore()
+  const [pendingDelete, setPendingDelete] = useState<{ kind: 'block' | 'task'; id: string } | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const nowMins = useNowMinutes()
 
@@ -63,17 +67,8 @@ export function AgendaPage() {
     return items.sort((a, b) => a.time.localeCompare(b.time))
   }, [blocks, tasks])
 
-  const handleDeleteBlock = (id: string) => {
-    if (window.confirm('Delete this time block?')) {
-      deleteBlock.mutate(id)
-    }
-  }
-
-  const handleDeleteTask = (id: string) => {
-    if (window.confirm('Delete this task?')) {
-      deleteTask.mutate(id)
-    }
-  }
+  const handleDeleteBlock = (id: string) => setPendingDelete({ kind: 'block', id })
+  const handleDeleteTask = (id: string) => setPendingDelete({ kind: 'task', id })
 
   const isItemActive = (item: UnifiedScheduledItem) => {
     if (item.type === 'block') {
@@ -94,8 +89,8 @@ export function AgendaPage() {
     <div className="space-y-6 lg:max-w-3xl pb-10">
       <header className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-display text-text font-bold">Agenda</h1>
-          <p className="text-xs text-text-muted mt-0.5">Plan and execute your day side-by-side</p>
+          <h1 className="text-2xl font-display text-text font-bold">{t('core.agenda.title')}</h1>
+          <p className="text-xs text-text-muted mt-0.5">{t('core.agenda.subtitle')}</p>
         </div>
       </header>
 
@@ -106,8 +101,8 @@ export function AgendaPage() {
       ) : totalItemsCount === 0 ? (
         <EmptyState
           icon={<CalendarDays size={40} />}
-          title="No blocks or tasks scheduled"
-          message="Create all-day blocks, schedule time-blocked tasks, or plan standard blocks to get started."
+          title={t('core.agenda.empty_title')}
+          message={t('core.agenda.empty_hint')}
         />
       ) : (
         <div className="space-y-6">
@@ -115,7 +110,7 @@ export function AgendaPage() {
           {(allDayBlocks.length > 0 || allDayTasks.length > 0) && (
             <div className="space-y-3">
               <h3 className="text-xs font-bold text-text-secondary uppercase tracking-wider flex items-center gap-2 border-b border-border/40 pb-2">
-                <Clock size={13} className="text-accent" /> All-Day Schedule
+                <Clock size={13} className="text-accent" /> {t('core.agenda.all_day_schedule')}
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {allDayBlocks.map(b => (
@@ -140,7 +135,7 @@ export function AgendaPage() {
           {scheduledItems.length > 0 && (
             <div className="space-y-4">
               <h3 className="text-xs font-bold text-text-secondary uppercase tracking-wider flex items-center gap-2 border-b border-border/40 pb-2">
-                <Play size={12} className="text-accent fill-accent/20" /> Daily Timeline
+                <Play size={12} className="text-accent fill-accent/20" /> {t('core.agenda.timeline')}
               </h3>
 
               <div className="relative pl-6 space-y-4">
@@ -184,6 +179,20 @@ export function AgendaPage() {
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title={pendingDelete?.kind === 'task' ? t('core.agenda.delete_task_confirm') : t('core.agenda.delete_block_confirm')}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        danger
+        onConfirm={() => {
+          if (!pendingDelete) return
+          if (pendingDelete.kind === 'task') deleteTask.mutate(pendingDelete.id)
+          else deleteBlock.mutate(pendingDelete.id)
+          setPendingDelete(null)
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   )
 }

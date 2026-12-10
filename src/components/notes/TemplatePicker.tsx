@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { X, Sun, Moon, BarChart2, Heart, BookOpen, Users, PenLine } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import { useNoteMutations } from '../../hooks/useNoteMutations'
+import { useTranslation } from '../../i18n'
 
 interface TemplatePickerProps {
   open: boolean
@@ -14,162 +15,25 @@ type TemplateKey = 'morning' | 'evening' | 'weekly-review' | 'gratitude' | 'book
 interface TemplateDef {
   key: TemplateKey
   icon: React.ComponentType<any>
-  label: string
-  description: string
+  /** i18n key suffix under core.notes.template_*; label/description/content are
+   *  generated in the active locale when a note is created. Existing user
+   *  notes are never rewritten. */
+  name: string
   folder: string
-  content: string
 }
 
 const TEMPLATES: TemplateDef[] = [
-  {
-    key: 'morning',
-    icon: Sun,
-    label: 'Morning',
-    description: 'Intention, gratitude & focus',
-    folder: 'Journal',
-    content: `## Morning Routine
- 
-**Today's intention:**
-> 
-
-**Three things I'm grateful for:**
-1. 
-2. 
-3. 
-
-**My top priority today:**
-> 
-
-**How do I want to feel today?**
-> `,
-  },
-  {
-    key: 'evening',
-    icon: Moon,
-    label: 'Evening',
-    description: 'Reflection, wins & tomorrow',
-    folder: 'Journal',
-    content: `## Evening Reflection
-
-**What went well today?**
-> 
-
-**What I'd do differently:**
-> 
-
-**My win of the day:**
-> 
-
-**Tomorrow's focus:**
-> `,
-  },
-  {
-    key: 'weekly-review',
-    icon: BarChart2,
-    label: 'Weekly Review',
-    description: 'Wins, challenges & next week',
-    folder: 'Journal',
-    content: `## Weekly Review — Week of 
-
-**Top wins this week:**
-- 
-
-**Biggest challenges:**
-- 
-
-**What I learned:**
-> 
-
-**Focus areas for next week:**
-1. 
-2. 
-3. `,
-  },
-  {
-    key: 'gratitude',
-    icon: Heart,
-    label: 'Gratitude',
-    description: 'Three gratitudes + a note',
-    folder: 'Journal',
-    content: `## Gratitude Journal
-
-**Date:** 
-
-**I am grateful for:**
-1. 
-2. 
-3. 
-
-**A moment that made me smile:**
-> 
-
-**Something I appreciate about myself:**
-> `,
-  },
-  {
-    key: 'book-notes',
-    icon: BookOpen,
-    label: 'Book Notes',
-    description: 'Title, author, key ideas & quotes',
-    folder: 'All',
-    content: `## Book Notes
-
-**Title:**
-**Author:**
-**Date finished:**
-
----
-
-### Summary
-> 
-
-### Key Ideas
-- 
-- 
-- 
-
-### Favourite Quotes
-> 
-
-### How I'll apply this
-> `,
-  },
-  {
-    key: 'meeting-notes',
-    icon: Users,
-    label: 'Meeting Notes',
-    description: 'Attendees, agenda & actions',
-    folder: 'All',
-    content: `## Meeting Notes
-
-**Meeting:** 
-**Date:** 
-**Attendees:** 
-
----
-
-### Agenda
-1. 
-
-### Notes
-> 
-
-### Action Items
-- [ ] 
-- [ ] 
-`,
-  },
-  {
-    key: null,
-    icon: PenLine,
-    label: 'Blank',
-    description: 'Start from scratch',
-    folder: 'All',
-    content: '',
-  },
+  { key: 'morning',       icon: Sun,       name: 'morning',       folder: 'Journal' },
+  { key: 'evening',       icon: Moon,      name: 'evening',       folder: 'Journal' },
+  { key: 'weekly-review', icon: BarChart2, name: 'weekly_review', folder: 'Journal' },
+  { key: 'gratitude',     icon: Heart,     name: 'gratitude',     folder: 'Journal' },
+  { key: 'book-notes',    icon: BookOpen,  name: 'book_notes',    folder: 'All' },
+  { key: 'meeting-notes', icon: Users,     name: 'meeting_notes', folder: 'All' },
+  { key: null,            icon: PenLine,   name: 'blank',         folder: 'All' },
 ]
 
 export function TemplatePicker({ open, onOpenChange, onNoteCreated }: TemplatePickerProps) {
+  const { t, formatDate } = useTranslation()
   const { selectedDate } = useAppStore()
   const { addNote } = useNoteMutations()
 
@@ -177,9 +41,9 @@ export function TemplatePicker({ open, onOpenChange, onNoteCreated }: TemplatePi
     addNote.mutate(
       {
         title: tmpl.key
-          ? `${tmpl.label} — ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
-          : 'Untitled Note',
-        content: tmpl.content,
+          ? `${t(`core.notes.template_${tmpl.name}_label`)} — ${formatDate(new Date(), { day: 'numeric', month: 'short' })}`
+          : t('core.notes.untitled_note'),
+        content: t(`core.notes.template_${tmpl.name}_content`),
         date: selectedDate,
         template: tmpl.key,
         folder: tmpl.folder,
@@ -201,11 +65,11 @@ export function TemplatePicker({ open, onOpenChange, onNoteCreated }: TemplatePi
         <Dialog.Content className="fixed z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-lg bg-surface border border-border rounded-2xl shadow-2xl p-5 max-h-[90vh] overflow-y-auto">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <Dialog.Title className="text-base font-display text-text">New Note</Dialog.Title>
-              <p className="text-xs text-text-muted mt-0.5">Pick a template to get started</p>
+              <Dialog.Title className="text-base font-display text-text">{t('core.notes.new_note')}</Dialog.Title>
+              <p className="text-xs text-text-muted mt-0.5">{t('core.notes.pick_template')}</p>
             </div>
             <Dialog.Close asChild>
-              <button className="text-text-muted hover:text-text transition-colors">
+              <button type="button" aria-label={t('common.close')} className="text-text-muted hover:text-text transition-colors min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
                 <X size={18} />
               </button>
             </Dialog.Close>
@@ -225,10 +89,10 @@ export function TemplatePicker({ open, onOpenChange, onNoteCreated }: TemplatePi
                   </div>
                   <div>
                     <div className="text-sm font-medium text-text group-hover:text-accent transition-colors">
-                      {tmpl.label}
+                      {t(`core.notes.template_${tmpl.name}_label`)}
                     </div>
                     <div className="text-xs text-text-muted leading-snug mt-0.5">
-                      {tmpl.description}
+                      {t(`core.notes.template_${tmpl.name}_description`)}
                     </div>
                   </div>
                 </button>

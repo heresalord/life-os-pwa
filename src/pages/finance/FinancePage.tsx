@@ -4,7 +4,7 @@ import { BarChart3, Landmark, List, Target, ChevronLeft, ChevronRight } from 'lu
 import { haptic } from '../../lib/haptic'
 import { useUserSettings } from '../../hooks/useUserSettings'
 import { useWallets } from '../../hooks/useFinanceQueries'
-import type { Wallet } from '../../db/schema'
+import type { Wallet } from '../../types/models'
 import { OverviewTab }     from './components/OverviewTab'
 import { AccountsTab }     from './components/AccountsTab'
 import { TransactionsTab } from './components/TransactionsTab'
@@ -24,16 +24,16 @@ import {
 import clsx from 'clsx'
 
 const TABS = [
-  { value: 'overview',     icon: BarChart3, labelKey: 'finance.overview',     defaultLabel: 'Overview'     },
-  { value: 'accounts',     icon: Landmark,  labelKey: 'finance.accounts',     defaultLabel: 'Accounts'     },
-  { value: 'transactions', icon: List,      labelKey: 'finance.activity',     defaultLabel: 'Activity'     },
-  { value: 'budgets',      icon: Target,    labelKey: 'finance.budgets',      defaultLabel: 'Budgets'      },
+  { value: 'overview',     icon: BarChart3, labelKey: 'finance.overview'     },
+  { value: 'accounts',     icon: Landmark,  labelKey: 'finance.accounts'     },
+  { value: 'transactions', icon: List,      labelKey: 'finance.activity'     },
+  { value: 'budgets',      icon: Target,    labelKey: 'finance.budgets'      },
 ] as const
 
 type TabValue = typeof TABS[number]['value']
 
 export function FinancePage() {
-  const { t } = useTranslation()
+  const { t, formatCurrency, formatDate } = useTranslation()
   const { data: settings } = useUserSettings()
   const currency = settings?.currency ?? 'USD'
   const [active, setActive] = useState<TabValue>('overview')
@@ -108,16 +108,16 @@ export function FinancePage() {
   const getPeriodLabel = () => {
     const d = new Date(referenceDate + 'T12:00:00')
     if (period === 'custom') {
-      if (customFrom === customTo) return format(new Date(customFrom + 'T12:00:00'), 'MMM d, yyyy')
-      return `${format(new Date(customFrom + 'T12:00:00'), 'MMM d, yyyy')} – ${format(new Date(customTo + 'T12:00:00'), 'MMM d, yyyy')}`
+      if (customFrom === customTo) return formatDate(new Date(customFrom + 'T12:00:00'))
+      return `${formatDate(new Date(customFrom + 'T12:00:00'))} – ${formatDate(new Date(customTo + 'T12:00:00'))}`
     }
-    if (period === 'day')   return format(d, 'MMMM d, yyyy')
+    if (period === 'day')   return formatDate(d, { dateStyle: 'long' })
     if (period === 'week') {
       const s = startOfWeek(d, { weekStartsOn: 1 })
       const e = endOfWeek(d,   { weekStartsOn: 1 })
-      return `${format(s, 'MMM d')} – ${format(e, 'MMM d, yyyy')}`
+      return `${formatDate(s, { month: 'short', day: 'numeric' })} – ${formatDate(e)}`
     }
-    if (period === 'month') return format(d, 'MMMM yyyy')
+    if (period === 'month') return formatDate(d, { month: 'long', year: 'numeric' })
     return format(d, 'yyyy')
   }
 
@@ -140,38 +140,41 @@ export function FinancePage() {
   }, [referenceDate, period, customFrom, customTo])
 
   return (
-    <div className="space-y-4 lg:max-w-5xl lg:mx-auto">
-      <header className="flex items-center justify-between border-b border-border/40 pb-4">
+    <div className="space-y-3 lg:max-w-5xl lg:mx-auto">
+      <header className="flex items-center justify-between border-b border-border/40 pb-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-text tracking-tight">{t('finance.title', 'Finance')}</h1>
+          <h1 className="font-display text-2xl font-bold text-text tracking-tight">{t('finance.title')}</h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            Net worth · <span className={clsx('font-semibold', netWorth >= 0 ? 'text-text' : 'text-danger')}>
-              {netWorth.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {primaryCurrency}
+            {t('domains.finance.netWorth')} · <span className={clsx('font-semibold', netWorth >= 0 ? 'text-text' : 'text-danger')}>
+              {formatCurrency(netWorth, primaryCurrency)}
             </span>
           </p>
         </div>
       </header>
 
       {/* ── Tab bar ─────────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-4 gap-1 p-1 bg-surface-2 border border-border rounded-2xl">
+      <div role="tablist" aria-label={t('finance.title')} className="grid grid-cols-4 gap-1 p-1 bg-surface-2 border border-border rounded-[18px]">
         {TABS.map(tab => {
           const Icon     = tab.icon
           const isActive = active === tab.value
           return (
             <button
               key={tab.value}
+              role="tab"
+              aria-selected={isActive}
+              aria-label={t(tab.labelKey)}
               onClick={() => {
                 haptic('light')
                 setActive(tab.value)
               }}
               className={clsx(
-                'flex items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-all duration-200 font-semibold w-full active:scale-[0.98]',
+                'flex items-center justify-center gap-1.5 h-10 px-1 rounded-[14px] transition-all duration-200 font-semibold w-full active:scale-[0.98]',
                 isActive ? 'bg-surface text-text shadow-xs' : 'text-text-muted hover:text-text-secondary'
               )}
             >
-              <Icon size={16} strokeWidth={isActive ? 2.5 : 1.75} />
-              <span className={clsx('text-xs sm:text-sm', isActive ? 'inline' : 'hidden sm:inline')}>
-                {t(tab.labelKey, tab.defaultLabel)}
+              <Icon size={15} strokeWidth={isActive ? 2.5 : 1.75} className="hidden min-[430px]:block shrink-0" />
+              <span className="text-[13px] min-w-0 truncate whitespace-nowrap">
+                {t(tab.labelKey)}
               </span>
             </button>
           )
@@ -182,7 +185,7 @@ export function FinancePage() {
       {(active === 'overview' || active === 'transactions') && (
         <div className="space-y-2 mb-1">
           {/* Full-width segmented control */}
-          <div className="grid grid-cols-5 gap-1 bg-surface-2 border border-border/50 rounded-xl p-1">
+          <div className="grid grid-cols-5 gap-1 bg-surface-2 border border-border/50 rounded-[16px] p-1">
             {(['day', 'week', 'month', 'year', 'custom'] as const).map(p => (
               <button
                 key={p}
@@ -192,12 +195,13 @@ export function FinancePage() {
                   if (p !== 'custom') setReferenceDate(today)
                   else { setCustomFrom(referenceDate); setCustomTo(referenceDate) }
                 }}
+                aria-pressed={period === p}
                 className={clsx(
-                  'py-1.5 px-1 rounded-lg text-xs font-semibold transition-all capitalize text-center active:scale-95 cursor-pointer truncate',
+                  'h-9 px-1 rounded-[12px] text-[13px] font-semibold transition-all text-center active:scale-95 cursor-pointer whitespace-nowrap',
                   period === p ? 'bg-bg text-text shadow-xs' : 'text-text-muted hover:text-text'
                 )}
               >
-                {p === 'custom' ? 'Custom' : t(`finance.period_${p}`, p)}
+                {p === 'custom' ? t('domains.finance.custom') : t(`finance.period_${p}`)}
               </button>
             ))}
           </div>
@@ -210,8 +214,8 @@ export function FinancePage() {
                   haptic('light')
                   adjustPeriod('prev')
                 }}
-                className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-surface-2 text-text-secondary transition-all active:scale-90"
-                aria-label="Previous period"
+                className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-2 text-text-secondary transition-all active:scale-90"
+                aria-label={t('domains.finance.previousPeriod')}
               >
                 <ChevronLeft size={16} />
               </button>
@@ -224,8 +228,8 @@ export function FinancePage() {
                   adjustPeriod('next')
                 }}
                 disabled={isAtCurrentOrFuturePeriod}
-                className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-surface-2 text-text-secondary transition-all active:scale-90 disabled:opacity-30 disabled:pointer-events-none"
-                aria-label="Next period"
+                className="w-9 h-9 flex items-center justify-center rounded-full hover:bg-surface-2 text-text-secondary transition-all active:scale-90 disabled:opacity-30 disabled:pointer-events-none"
+                aria-label={t('domains.finance.nextPeriod')}
               >
                 <ChevronRight size={16} />
               </button>
@@ -234,19 +238,21 @@ export function FinancePage() {
             <div className="flex items-center gap-2 bg-surface border border-border rounded-xl p-2">
               <input
                 type="date"
+                aria-label={t('domains.finance.fromDate')}
                 value={customFrom}
                 max={customTo}
                 onChange={e => setCustomFrom(e.target.value)}
-                className="flex-1 bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-text focus:outline-none focus:border-accent"
+                className="flex-1 bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-text focus:border-accent"
               />
-              <span className="text-text-muted text-xs flex-shrink-0">to</span>
+              <span className="text-text-muted text-xs flex-shrink-0">{t('domains.finance.to')}</span>
               <input
                 type="date"
+                aria-label={t('domains.finance.toDate')}
                 value={customTo}
                 min={customFrom}
                 max={today}
                 onChange={e => setCustomTo(e.target.value)}
-                className="flex-1 bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-text focus:outline-none focus:border-accent"
+                className="flex-1 bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-text focus:border-accent"
               />
             </div>
           )}

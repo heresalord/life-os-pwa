@@ -1,41 +1,23 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { App as CapacitorApp } from '@capacitor/app'
 import { supabase } from '../lib/supabase'
 import type { User, Session } from '@supabase/supabase-js'
-import type { UserProfile } from '../db/schema'
+import type { UserProfile } from '../types/models'
+import { queryClient } from '../lib/queryClient'
+import { useAppStore } from '../store/useAppStore'
+import { isValidTimeZone } from '../lib/domainHelpers'
 
 /**
- * AuthContext
+ * AuthContext — Supabase session + profile state.
  *
- * Responsibilities:
- *   - Manage Supabase session and user state
- *   - Fetch and cache the user profile from Supabase
- *   - Handle token refresh on Capacitor foreground events
- *
- * What this does NOT do:
- *   - Touch Dexie / IndexedDB directly. That is DbProvider's responsibility.
- *     DbProvider creates a user-scoped LifeOSDB_${userId} database once auth
- *     resolves, which physically isolates each user's data.
- *   - Clear React Query cache on signout. DbProvider unmounts on signout,
- *     which disposes the Dexie instance. A fresh DbProvider mounts on the next
- *     login with a new user-scoped DB — stale data never crosses users.
- *
- * Profile bootstrap sequence:
- *   1. getSession() returns the cached Supabase token (synchronous).
- *   2. fetchProfile(userId) calls Supabase with up to 5 retries.
- *   3. AuthGuard renders → mounts DbProvider(userId).
- *   4. DbProvider opens LifeOSDB_${userId}, runs legacy migration if needed,
- *      and starts the sync engine.
- *   5. All subsequent data reads use useDb() from DbContext — no Dexie access here.
- *
- * Offline resilience (A1):
- *   - profileStatus distinguishes between "server confirmed no row" (missing)
- *     and "network failed, don't know" (unknown).
- *   - On `unknown`, AuthGuard uses the cached profile from localStorage so the
- *     user lands on Today with data instead of being redirected to onboarding.
- *   - We never call signOut or clear state on a network error. Only an explicit
- *     SIGNED_OUT event or a genuinely auth-rejected refresh does that.
+ * Online-first: Supabase is the source of truth and React Query holds
+ * only an in-memory view. On account switch or sign-out the query cache
+ * is cleared so no previous-user data can flash or leak. The cached
+ * profile in localStorage only bridges the first server round-trip and
+ * distinguishes "server confirmed no profile" (missing → onboarding)
+ * from "network failed" (unknown → keep cached profile, never sign out
+ * on a network error).
  */
 
 /** Prefix for all localStorage keys — stable even if the app is renamed. */
@@ -63,6 +45,12 @@ function writeCachedProfile(profile: UserProfile) {
   } catch {
     // Storage full or private-mode restriction — not fatal
   }
+}
+
+/** Hydrate the app timezone from the saved profile (new-device correctness). */
+function hydrateTimezone(profile: UserProfile | null) {
+  const tz = (profile as { timezone?: string } | null)?.timezone
+  if (isValidTimeZone(tz)) useAppStore.getState().setTimezone(tz)
 }
 
 /**
@@ -100,6 +88,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user,    setUser]    = useState<User | null>(null)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [profileStatus, setProfileStatus] = useState<ProfileStatus>('loading')
+  // Generation guard: every account change invalidates in-flight profile
+  // fetches so a slow response for user A can never land in user B's session.
+  const generationRef = useRef(0)
+  const currentUserIdRef = useRef<string | null>(null)
 
   // loading is derived so existing consumers that check it still work
   const loading = profileStatus === 'loading'
@@ -111,13 +103,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * On "row not found" after all retries: status → 'missing' (go to onboarding).
    * On network/unexpected error: status → 'unknown'; AuthGuard uses cached profile.
    *
-   * We intentionally do NOT read from Dexie here. The first Supabase
-   * response typically takes < 200 ms on a good connection, and reading
-   * from Dexie would require opening a parallel LifeOSDatabase instance
-   * before DbProvider has had a chance to open its own instance — leading
-   * to multiple unclosed handles on the same IndexedDB database.
    */
   const fetchProfile = useCallback(async (userId: string, retries = 5): Promise<UserProfile | null> => {
+    const generation = generationRef.current
+    const isCurrent = () =>
+      generation === generationRef.current && currentUserIdRef.current === userId
     for (let i = 0; i < retries; i++) {
       try {
         const { data, error } = await supabase
@@ -128,9 +118,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (data) {
           const profileData = data as UserProfile
+          if (profileData.id !== userId) return null
+          writeCachedProfile(profileData)
+          if (!isCurrent()) return profileData
           setProfile(profileData)
           setProfileStatus('ready')
-          writeCachedProfile(profileData)
+          hydrateTimezone(profileData)
           return profileData
         }
 
@@ -142,41 +135,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // so we don't falsely redirect to onboarding.
           console.warn('[AuthContext] fetchProfile API error:', error)
           const cached = readCachedProfile(userId)
-          if (cached) setProfile(cached)
-          setProfileStatus('unknown')
+          if (isCurrent()) {
+            if (cached) { setProfile(cached); hydrateTimezone(cached) }
+            setProfileStatus('unknown')
+          }
           return cached
         }
       } catch (err) {
         // Network failure (fetch threw) — distinguish from API errors below
         console.warn('[AuthContext] fetchProfile network error:', err)
         const cached = readCachedProfile(userId)
-        if (cached) {
-          setProfile(cached)
+        if (isCurrent()) {
+          if (cached) { setProfile(cached); hydrateTimezone(cached) }
+          setProfileStatus('unknown')
         }
-        setProfileStatus('unknown')
         return cached
       }
 
+      if (!isCurrent()) return null
       // Exponential back-off: 400 ms, 800 ms, 1200 ms, 1600 ms, 2000 ms
       await new Promise(r => setTimeout(r, 400 * (i + 1)))
     }
 
     // All retries exhausted and every response said "no row" → genuinely missing
-    setProfileStatus('missing')
+    if (isCurrent()) setProfileStatus('missing')
     return null
   }, [])
 
   // ── Bootstrap: read the current session on mount ──────────────────────────
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
+      // Ignore a bootstrap result that lost the race to an auth-state change.
+      if (currentUserIdRef.current !== null &&
+          currentUserIdRef.current !== (session?.user?.id ?? null)) return
+      currentUserIdRef.current = session?.user?.id ?? null
       setSession(session)
       setUser(session?.user ?? null)
       if (session?.user) {
         // Immediately show cached profile so AuthGuard doesn't flash the spinner
         // for users who are offline but have cached data.
         const cached = readCachedProfile(session.user.id)
-        if (cached) {
+        if (cached && cached.id === session.user.id) {
           setProfile(cached)
+          hydrateTimezone(cached)
           // Keep status 'loading' so we still attempt a server fetch,
           // but AuthGuard can unblock with the cached value while we wait.
         }
@@ -188,6 +189,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // React to auth state changes (sign in, sign out, token refresh)
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const nextUserId = session?.user?.id ?? null
+      if (nextUserId !== currentUserIdRef.current) {
+        // Account switch or sign-out: invalidate in-flight fetches, drop
+        // the previous account's profile, and clear the query cache so
+        // no previous-user data renders for the next account.
+        generationRef.current++
+        currentUserIdRef.current = nextUserId
+        queryClient.clear()
+        setProfile(null)
+        if (nextUserId) setProfileStatus('loading')
+      }
       setSession(session)
       setUser(session?.user ?? null)
 
@@ -260,9 +272,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    *
    * Calls supabase.auth.signOut() which fires a SIGNED_OUT event via
    * onAuthStateChange. That handler clears the profile state above.
-   * AuthGuard detects `user === null` and redirects to /signin.
-   * DbProvider unmounts as part of that redirect, closing the Dexie instance.
-   * No manual data wipe is needed — data isolation is structural (user-scoped DB).
+   * AuthGuard detects `user === null` and redirects to /signin; the
+   * auth-state handler clears the React Query cache on user change.
    */
   const signOut = useCallback(async () => {
     await supabase.auth.signOut()

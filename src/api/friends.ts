@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase'
+import { callRpc } from '../lib/rpc'
 
 export interface PublicUserProfile {
   id: string
@@ -30,12 +30,9 @@ export interface BlockedUserProfile extends PublicUserProfile {
   blocked_at: string
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const supa = supabase as any
-
 /** Exact search by username (case-insensitive) */
 export async function findUserByUsername(username: string): Promise<PublicUserProfile | null> {
-  const { data, error } = await supa.rpc('find_user_by_username', {
+  const { data, error } = await callRpc<PublicUserProfile[]>('find_user_by_username', {
     p_username: username.trim(),
   })
   if (error) throw error
@@ -45,7 +42,7 @@ export async function findUserByUsername(username: string): Promise<PublicUserPr
 
 /** Set or update the caller's username (rate-limited to 1x per 30 days) */
 export async function setUsername(username: string): Promise<string> {
-  const { data, error } = await supa.rpc('set_username', {
+  const { data, error } = await callRpc<string>('set_username', {
     p_username: username.trim(),
   })
   if (error) throw error
@@ -58,10 +55,11 @@ export async function sendFriendRequest(toUserId: string): Promise<{
   request_id: string
   auto_accepted: boolean
 }> {
-  const { data, error } = await supa.rpc('send_friend_request', {
+  const { data, error } = await callRpc<{ status: string; request_id: string; auto_accepted: boolean }>('send_friend_request', {
     p_to: toUserId,
   })
   if (error) throw error
+  if (!data) throw new Error('Empty response')
   return data
 }
 
@@ -70,11 +68,12 @@ export async function respondFriendRequest(
   requestId: string,
   accept: boolean
 ): Promise<{ status: string; request_id: string }> {
-  const { data, error } = await supa.rpc('respond_friend_request', {
+  const { data, error } = await callRpc<{ status: string; request_id: string }>('respond_friend_request', {
     p_id: requestId,
     p_accept: accept,
   })
   if (error) throw error
+  if (!data) throw new Error('Empty response')
   return data
 }
 
@@ -82,16 +81,17 @@ export async function respondFriendRequest(
 export async function cancelFriendRequest(
   requestId: string
 ): Promise<{ status: string; request_id: string }> {
-  const { data, error } = await supa.rpc('cancel_friend_request', {
+  const { data, error } = await callRpc<{ status: string; request_id: string }>('cancel_friend_request', {
     p_id: requestId,
   })
   if (error) throw error
+  if (!data) throw new Error('Empty response')
   return data
 }
 
 /** Remove an existing friendship */
 export async function removeFriend(friendId: string): Promise<boolean> {
-  const { data, error } = await supa.rpc('remove_friend', {
+  const { data, error } = await callRpc('remove_friend', {
     p_user: friendId,
   })
   if (error) throw error
@@ -100,7 +100,7 @@ export async function removeFriend(friendId: string): Promise<boolean> {
 
 /** Block a user (removes friendship and cancels pending requests) */
 export async function blockUser(userId: string): Promise<boolean> {
-  const { data, error } = await supa.rpc('block_user', {
+  const { data, error } = await callRpc('block_user', {
     p_user: userId,
   })
   if (error) throw error
@@ -109,7 +109,7 @@ export async function blockUser(userId: string): Promise<boolean> {
 
 /** Unblock a user */
 export async function unblockUser(userId: string): Promise<boolean> {
-  const { data, error } = await supa.rpc('unblock_user', {
+  const { data, error } = await callRpc('unblock_user', {
     p_user: userId,
   })
   if (error) throw error
@@ -118,21 +118,21 @@ export async function unblockUser(userId: string): Promise<boolean> {
 
 /** Get list of authenticated user's friends */
 export async function fetchMyFriends(): Promise<FriendProfile[]> {
-  const { data, error } = await supa.rpc('get_my_friends')
+  const { data, error } = await callRpc('get_my_friends')
   if (error) throw error
   return (data ?? []) as FriendProfile[]
 }
 
 /** Get incoming & outgoing friend requests */
 export async function fetchMyFriendRequests(): Promise<FriendRequestsPayload> {
-  const { data, error } = await supa.rpc('get_my_friend_requests')
+  const { data, error } = await callRpc<FriendRequestsPayload>('get_my_friend_requests')
   if (error) throw error
   return data ?? { incoming: [], outgoing: [] }
 }
 
 /** Get list of blocked users */
 export async function fetchMyBlocks(): Promise<BlockedUserProfile[]> {
-  const { data, error } = await supa.rpc('get_my_blocks')
+  const { data, error } = await callRpc('get_my_blocks')
   if (error) throw error
   return (data ?? []) as BlockedUserProfile[]
 }

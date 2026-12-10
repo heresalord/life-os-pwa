@@ -1,0 +1,43 @@
+# Kairo Supabase config — EXAMPLE-SAFE / local-development oriented.
+#
+# This file did not exist before the MCP slice; it intentionally contains
+# only the settings the MCP server needs, with placeholder local values.
+# Before any `supabase config push` against a hosted project, reconcile it
+# with the live dashboard settings (site URL, redirect URLs, auth options)
+# or pushing will overwrite them. Production OAuth enablement is a manual
+# dashboard step (Authentication > OAuth Server) and needs separate approval.
+# See docs/mcp/SETUP.md.
+
+project_id = "kairo"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+enabled = true
+# Local frontend origin serving /oauth/consent. In production this must be
+# the real HTTPS origin of the Kairo web app (dashboard: Authentication >
+# URL Configuration > Site URL).
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173"]
+
+# Supabase Auth as OAuth 2.1 authorization server for MCP clients.
+# Local stack only here; on hosted projects enable the same three settings
+# in Dashboard > Authentication > OAuth Server.
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/oauth/consent"
+# MCP clients register themselves (RFC 7591). Anyone who can reach the auth
+# endpoint can register a client; access still requires user consent on
+# /oauth/consent plus an active agent_grants row, and users can revoke.
+allow_dynamic_registration = true
+
+# The MCP function verifies tokens itself (withSupabase auth:'user') and
+# must receive unauthenticated OAuth discovery requests, so the gateway JWT
+# check is off for this function only. Do not copy this to other functions.
+[functions.mcp]
+verify_jwt = false

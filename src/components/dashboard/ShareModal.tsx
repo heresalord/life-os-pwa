@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { X, Send, Copy, Check, Users } from 'lucide-react'
 import { createShareCode } from '../../lib/share'
+import { useTranslation } from '../../i18n'
 
 interface ShareModalProps {
   isOpen: boolean
@@ -11,6 +12,12 @@ interface ShareModalProps {
 }
 
 export function ShareModal({ isOpen, onClose, itemType, itemId, itemName }: ShareModalProps) {
+  const { t } = useTranslation()
+  const titles = {
+    project: t('daily.share.title_project'),
+    task: t('daily.share.title_task'),
+    inbox: t('daily.share.title_inbox'),
+  }
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
   const [shareCode, setShareCode] = useState<string | null>(null)
@@ -28,8 +35,8 @@ export function ShareModal({ isOpen, onClose, itemType, itemId, itemName }: Shar
     try {
       const code = await createShareCode(itemType, itemId, email.trim())
       setShareCode(code)
-    } catch (err: any) {
-      setError(err.message || 'Failed to create share code')
+    } catch {
+      setError(t('daily.share.failed'))
     } finally {
       setLoading(false)
     }
@@ -43,7 +50,7 @@ export function ShareModal({ isOpen, onClose, itemType, itemId, itemName }: Shar
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
       {/* Backdrop */}
       <div className="absolute inset-0 bg-bg/85 backdrop-blur-md" onClick={onClose} />
 
@@ -51,13 +58,14 @@ export function ShareModal({ isOpen, onClose, itemType, itemId, itemName }: Shar
       <div className="relative z-10 w-full max-w-md bg-surface border border-border rounded-2xl p-5 shadow-2xl animate-in fade-in zoom-in-95 duration-150 text-left">
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-sm font-bold text-text flex items-center gap-2">
-            <Users size={16} className="text-accent" />
-            Share {itemType}
+          <h3 id="share-modal-title" className="text-sm font-bold text-text flex items-center gap-2">
+            <Users size={16} className="text-accent" aria-hidden="true" />
+            {titles[itemType]}
           </h3>
           <button
             onClick={onClose}
-            className="p-2 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+            aria-label={t('common.close')}
+            className="min-w-11 min-h-11 inline-flex items-center justify-center rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
           >
             <X size={16} />
           </button>
@@ -67,26 +75,27 @@ export function ShareModal({ isOpen, onClose, itemType, itemId, itemName }: Shar
         <div className="space-y-4">
           <div>
             <p className="text-xs text-text-secondary">
-              Sharing: <span className="font-semibold text-text">"{itemName}"</span>
+              {t('daily.share.sharing', { name: itemName })}
             </p>
-            <p className="text-[10px] text-text-muted mt-1 leading-normal">
-              This creates a collaborative share. Anyone you share this code with will be able to view and edit this item when they redeem it in their Kairo account.
+            <p className="text-xs text-text-muted mt-1 leading-normal">
+              {t('daily.share.description')}
             </p>
           </div>
 
           {!shareCode ? (
             <form onSubmit={handleCreateShare} className="space-y-3">
               <div>
-                <label className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-1">
-                  Recipient's Email
+                <label htmlFor="share-recipient-email" className="block text-xs font-bold text-text-secondary uppercase tracking-wider mb-1">
+                  {t('daily.share.recipient_email')}
                 </label>
                 <input
+                  id="share-recipient-email"
                   type="email"
                   required
                   placeholder="collaborator@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm text-text focus:outline-none transition-colors"
+                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-3 py-2 text-sm text-text transition-colors"
                 />
               </div>
 
@@ -97,49 +106,49 @@ export function ShareModal({ isOpen, onClose, itemType, itemId, itemName }: Shar
               <button
                 type="submit"
                 disabled={loading || !email.trim()}
-                className="w-full flex items-center justify-center gap-2 py-2 bg-accent text-bg font-semibold rounded-xl text-xs hover:bg-accent-dim transition-colors disabled:opacity-50"
+                className="w-full min-h-11 flex items-center justify-center gap-2 py-2 bg-accent text-bg font-semibold rounded-xl text-xs hover:bg-accent-dim transition-colors disabled:opacity-50"
               >
                 {loading ? (
                   <div className="w-4 h-4 border-2 border-bg/40 border-t-bg rounded-full animate-spin" />
                 ) : (
                   <>
                     <Send size={12} />
-                    Generate Share Code
+                    {t('daily.share.generate_code')}
                   </>
                 )}
               </button>
             </form>
           ) : (
             <div className="space-y-4 bg-surface-2 border border-border/80 rounded-xl p-4 text-center">
-              <p className="text-[11px] text-text-secondary">
-                Share this unique code with the user:
+              <p className="text-xs text-text-secondary">
+                {t('daily.share.code_hint')}
               </p>
               <div className="text-lg font-mono font-bold text-accent select-all bg-surface px-4 py-2 rounded-xl border border-border inline-block tracking-wide">
                 {shareCode}
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   onClick={handleCopy}
-                  className="flex-1 flex items-center justify-center gap-2 py-2 border border-border hover:border-text-secondary rounded-xl text-xs text-text transition-colors font-medium"
+                  className="flex-1 min-h-11 flex items-center justify-center gap-2 py-2 border border-border hover:border-text-secondary rounded-xl text-xs text-text transition-colors font-medium"
                 >
                   {copied ? (
                     <>
                       <Check size={12} className="text-success" />
-                      Copied!
+                      {t('daily.share.copied')}
                     </>
                   ) : (
                     <>
                       <Copy size={12} />
-                      Copy Code
+                      {t('daily.share.copy_code')}
                     </>
                   )}
                 </button>
                 <button
                   onClick={() => setShareCode(null)}
-                  className="px-4 py-2 border border-border bg-surface-2 hover:bg-surface-3 text-text-secondary hover:text-text rounded-xl text-xs transition-colors"
+                  className="px-4 py-2 min-h-11 border border-border bg-surface-2 hover:bg-surface-3 text-text-secondary hover:text-text rounded-xl text-xs transition-colors"
                 >
-                  Share with another
+                  {t('daily.share.another')}
                 </button>
               </div>
             </div>

@@ -1,10 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
 import { useAuth } from './useAuth'
 import { stripTags } from '../lib/noteTagUtils'
 import { QK } from '../lib/queryKeys'
-import { enqueueOutboxItem } from '../lib/sync'
-import type { Note } from '../db/schema'
+import { hardDeleteRow, insertRow, selectRow, softDeleteRow, updateRow } from '../lib/online'
+import type { Note } from '../types/models'
 
 type AnyItem = { id: string; [key: string]: unknown }
 
@@ -30,7 +29,6 @@ export async function verifyPin(pin: string, hash: string): Promise<boolean> {
 }
 
 export function useNoteMutations() {
-  const db = useDb()
   const { user } = useAuth()
   const qc = useQueryClient()
   const queryKey = QK.notes(undefined, user?.id ?? '')
@@ -49,7 +47,7 @@ export function useNoteMutations() {
       pinned?: boolean
       is_template?: boolean
     }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const note: Note = {
         id: crypto.randomUUID(),
         user_id: user.id,
@@ -66,18 +64,13 @@ export function useNoteMutations() {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }
-      // Single Dexie transaction: row + outbox entry written atomically
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.add(note)
-        await enqueueOutboxItem(db, 'notes', 'insert', note.id, note as unknown as Record<string, unknown>, null)
-      })
-      return note
+      return insertRow<Note>('notes', note as unknown as Record<string, unknown>)
     },
     onMutate: async (payload) => {
       await qc.cancelQueries({ queryKey })
       const previous = qc.getQueryData<AnyItem[]>(queryKey)
       const optimistic: AnyItem = {
-        id: `opt-${Date.now()}`,
+        id: `opt-${crypto.randomUUID()}`,
         user_id: user?.id,
         date: payload.date,
         title: payload.title,
@@ -105,35 +98,31 @@ export function useNoteMutations() {
     mutationFn: async ({
       id,
       updates,
-      baseUpdatedAt: providedBaseUpdatedAt,
+      baseUpdatedAt,
     }: {
       id: string
       updates: Record<string, unknown>
       baseUpdatedAt?: string | null
     }) => {
-      const existing = await db.notes.get(id)
-      const baseUpdatedAt =
-        providedBaseUpdatedAt !== undefined ? providedBaseUpdatedAt : (existing?.updated_at || null)
-      const newContent = (updates.content as string | undefined) ?? existing?.content ?? ''
-      const withTs = {
+      const existing = await selectRow<Note>('notes', id, { includeDeleted: true })
+      if (!existing) throw new Error('Note not found')
+      // Optimistic concurrency: never silently overwrite a newer edit
+      // from another device — surface a conflict instead.
+      if (
+        baseUpdatedAt &&
+        existing.updated_at &&
+        existing.updated_at > baseUpdatedAt &&
+        ((updates.content !== undefined && updates.content !== existing.content) ||
+          (updates.title !== undefined && updates.title !== existing.title))
+      ) {
+        const err = new Error('Note changed on another device') as Error & { code?: string }
+        err.code = '23505'
+        throw err
+      }
+      const newContent = (updates.content as string | undefined) ?? existing.content ?? ''
+      return updateRow<Note>('notes', id, {
         ...updates,
         word_count: computeWordCount(newContent),
-        updated_at: new Date().toISOString(),
-      }
-
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, withTs)
-        const updated = await db.notes.get(id)
-        if (updated) {
-          await enqueueOutboxItem(
-            db,
-            'notes',
-            'update',
-            id,
-            updated as unknown as Record<string, unknown>,
-            baseUpdatedAt
-          )
-        }
       })
     },
     onMutate: async ({ id, updates }) => {
@@ -153,11 +142,7 @@ export function useNoteMutations() {
   // Soft delete (tombstone) — moves note to Trash
   const deleteNote = useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, { deleted_at: now, updated_at: now })
-        await enqueueOutboxItem(db, 'notes', 'delete', id, { id, deleted_at: now, updated_at: now })
-      })
+      await softDeleteRow('notes', id)
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey })
@@ -174,14 +159,7 @@ export function useNoteMutations() {
   // Restore soft-deleted note from Trash
   const restoreNote = useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, { deleted_at: null, updated_at: now })
-        const updated = await db.notes.get(id)
-        if (updated) {
-          await enqueueOutboxItem(db, 'notes', 'update', id, updated as unknown as Record<string, unknown>)
-        }
-      })
+      await updateRow('notes', id, { deleted_at: null })
     },
     onSettled: () => invalidate(),
   })
@@ -189,24 +167,14 @@ export function useNoteMutations() {
   // Permanent hard delete
   const permanentDeleteNote = useMutation({
     mutationFn: async (id: string) => {
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.delete(id)
-        await enqueueOutboxItem(db, 'notes', 'delete', id, { id, permanent: true })
-      })
+      await hardDeleteRow('notes', id)
     },
     onSettled: () => invalidate(),
   })
 
   const pinNote = useMutation({
     mutationFn: async ({ id, pinned }: { id: string; pinned: boolean }) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, { pinned, updated_at: now })
-        const updated = await db.notes.get(id)
-        if (updated) {
-          await enqueueOutboxItem(db, 'notes', 'update', id, updated as unknown as Record<string, unknown>)
-        }
-      })
+      await updateRow('notes', id, { pinned })
     },
     onMutate: async ({ id, pinned }) => {
       await qc.cancelQueries({ queryKey })
@@ -224,14 +192,7 @@ export function useNoteMutations() {
 
   const moveToFolder = useMutation({
     mutationFn: async ({ id, folder }: { id: string; folder: string }) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, { folder, updated_at: now })
-        const updated = await db.notes.get(id)
-        if (updated) {
-          await enqueueOutboxItem(db, 'notes', 'update', id, updated as unknown as Record<string, unknown>)
-        }
-      })
+      await updateRow('notes', id, { folder })
     },
     onMutate: async ({ id, folder }) => {
       await qc.cancelQueries({ queryKey })
@@ -251,14 +212,7 @@ export function useNoteMutations() {
   const setPinHash = useMutation({
     mutationFn: async ({ id, pin }: { id: string; pin: string }) => {
       const pin_hash = await hashPin(pin)
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, { pin_hash, updated_at: now })
-        const updated = await db.notes.get(id)
-        if (updated) {
-          await enqueueOutboxItem(db, 'notes', 'update', id, updated as unknown as Record<string, unknown>)
-        }
-      })
+      await updateRow('notes', id, { pin_hash })
       return { id, pin_hash }
     },
     onMutate: async ({ id, pin }) => {
@@ -279,14 +233,7 @@ export function useNoteMutations() {
   /** Remove PIN lock from a note. */
   const clearPinHash = useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.notes, db.outbox], async () => {
-        await db.notes.update(id, { pin_hash: null, updated_at: now })
-        const updated = await db.notes.get(id)
-        if (updated) {
-          await enqueueOutboxItem(db, 'notes', 'update', id, updated as unknown as Record<string, unknown>)
-        }
-      })
+      await updateRow('notes', id, { pin_hash: null })
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey })

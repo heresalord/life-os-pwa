@@ -9,7 +9,8 @@ import { AgendaBlock } from '../../../components/agenda/AgendaBlock'
 import { AddBlockModal } from '../../../components/agenda/AddBlockModal'
 import { EmptyState } from '../../../components/EmptyState'
 import { Clock, CalendarDays } from 'lucide-react'
-import type { AgendaBlock as AgendaBlockType } from '../../../db/schema'
+import type { AgendaBlock as AgendaBlockType } from '../../../types/models'
+import { useTranslation } from '../../../i18n'
 
 const HOURS = Array.from({ length: 18 }, (_, i) => i + 6)
 
@@ -28,7 +29,9 @@ function blockHeightPct(start: string, end: string) {
 }
 
 export function TimeBlocksTab() {
+  const { t, formatTime } = useTranslation()
   const { selectedDate } = useAppStore()
+  const clock = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return formatTime(new Date(2000, 0, 1, h, m)) }
   const { data: blocks = [], isLoading } = useAgendaQuery(selectedDate)
   const { deleteBlock } = useAgendaMutations(selectedDate)
   const { data: tasks = [] } = useTasksQuery(selectedDate)
@@ -58,14 +61,14 @@ export function TimeBlocksTab() {
   return (
     <div className="space-y-4 animate-in fade-in duration-200">
       <div className="flex items-center gap-3">
-        <div className="flex p-1 bg-surface-2 border border-border rounded-lg">
-          <button onClick={() => setViewMode('list')}
-            className={`px-3 py-2 text-xs font-medium rounded-md transition-colors ${viewMode === 'list' ? 'bg-surface text-text shadow-sm' : 'text-text-muted'}`}>
-            List
+        <div role="group" aria-label={t('core.tasks.timeblocks_view')} className="flex p-1 bg-surface-2 border border-border rounded-lg">
+          <button type="button" aria-pressed={viewMode === 'list'} onClick={() => setViewMode('list')}
+            className={`px-3 py-2 min-h-11 text-xs font-medium rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-accent ${viewMode === 'list' ? 'bg-surface text-text shadow-sm' : 'text-text-muted'}`}>
+            {t('tasks.list')}
           </button>
-          <button onClick={() => setViewMode('timeline')}
-            className={`px-3 py-2 text-xs font-medium rounded-md transition-colors ${viewMode === 'timeline' ? 'bg-surface text-text shadow-sm' : 'text-text-muted'}`}>
-            Timeline
+          <button type="button" aria-pressed={viewMode === 'timeline'} onClick={() => setViewMode('timeline')}
+            className={`px-3 py-2 min-h-11 text-xs font-medium rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-accent ${viewMode === 'timeline' ? 'bg-surface text-text shadow-sm' : 'text-text-muted'}`}>
+            {t('core.tasks.timeline')}
           </button>
         </div>
         <div className="flex-1">
@@ -78,9 +81,9 @@ export function TimeBlocksTab() {
       ) : viewMode === 'list' ? (
         <div className="lg:grid lg:grid-cols-[1fr_280px] lg:gap-6">
           <div className="space-y-3">
-            <h3 className="text-xs font-medium text-text-muted uppercase tracking-wider">Time Blocks</h3>
+            <h3 className="text-xs font-medium text-text-muted uppercase tracking-wider">{t('tasks.timeblocks')}</h3>
             {orderedBlocks.length === 0 ? (
-              <EmptyState icon={<Clock size={36} />} title="No time blocks" message="Add blocks to structure your day." />
+              <EmptyState icon={<Clock size={36} />} title={t('core.tasks.no_time_blocks')} message={t('core.tasks.no_time_blocks_hint')} />
             ) : (
               <DragDropContext onDragEnd={handleDragEnd}>
                 <Droppable droppableId="time-blocks">
@@ -113,7 +116,7 @@ export function TimeBlocksTab() {
           {unscheduledTasks.length > 0 && (
             <div className="mt-6 lg:mt-0 space-y-3">
               <h3 className="text-xs font-medium text-text-muted uppercase tracking-wider">
-                Unscheduled <span className="text-text-muted/60">({unscheduledTasks.length})</span>
+                {t('core.tasks.unscheduled')} <span className="text-text-muted/60">({unscheduledTasks.length})</span>
               </h3>
               <div className="space-y-2">
                 {unscheduledTasks.map(t => (
@@ -132,7 +135,7 @@ export function TimeBlocksTab() {
             {HOURS.map(h => (
               <div key={h} className="absolute left-0 right-0 flex items-start"
                 style={{ top: `${((h - 6) / 18) * 100}%` }}>
-                <span className="text-[10px] text-text-muted w-10 flex-shrink-0 -mt-2 pr-2 text-right">{h}:00</span>
+                <span className="text-xs text-text-muted w-14 flex-shrink-0 -mt-2 pr-2 text-right">{formatTime(new Date(2000, 0, 1, h, 0))}</span>
                 <div className="flex-1 border-t border-border/40" />
               </div>
             ))}
@@ -143,7 +146,7 @@ export function TimeBlocksTab() {
               const nowMin = now.getHours() * 60 + now.getMinutes()
               if (nowMin < 6 * 60 || nowMin > 24 * 60) return null
               return (
-                <div className="absolute left-10 right-0 flex items-center z-10"
+                <div role="img" aria-label={t('core.agenda.current_time')} className="absolute left-14 right-0 flex items-center z-10"
                   style={{ top: `${minutesToPosition(nowMin)}%` }}>
                   <div className="w-2 h-2 rounded-full bg-accent flex-shrink-0 -ml-1" />
                   <div className="flex-1 border-t-2 border-accent border-dashed opacity-60" />
@@ -153,10 +156,10 @@ export function TimeBlocksTab() {
 
             {orderedBlocks.filter(b => !b.all_day).map(b => (
               <div key={b.id}
-                className="absolute left-10 right-1 bg-accent/20 border border-accent/40 rounded-lg px-2 py-1 overflow-hidden z-10"
+                className="absolute left-14 right-1 bg-accent/20 border border-accent/40 rounded-lg px-2 py-1 overflow-hidden z-10"
                 style={{ top: `${minutesToPosition(timeToMinutes(b.start_time))}%`, height: `${blockHeightPct(b.start_time, b.end_time)}%` }}>
                 <p className="text-xs font-medium text-accent leading-tight truncate">{b.description}</p>
-                <p className="text-[10px] text-accent/70">{b.start_time} – {b.end_time}</p>
+                <p className="text-xs text-accent/70">{clock(b.start_time)} – {clock(b.end_time)}</p>
               </div>
             ))}
 
@@ -164,7 +167,7 @@ export function TimeBlocksTab() {
               if (!t.time_block_start) return null
               return (
                 <div key={t.id}
-                  className="absolute left-10 right-1 bg-info/20 border border-info/40 rounded-lg px-2 py-1 overflow-hidden z-10"
+                  className="absolute left-14 right-1 bg-info/20 border border-info/40 rounded-lg px-2 py-1 overflow-hidden z-10"
                   style={{ top: `${minutesToPosition(timeToMinutes(t.time_block_start))}%`, height: `${t.time_block_end ? blockHeightPct(t.time_block_start, t.time_block_end) : 3}%` }}>
                   <p className="text-xs font-medium text-info leading-tight truncate">{t.title}</p>
                 </div>
@@ -175,7 +178,7 @@ export function TimeBlocksTab() {
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="text-center">
                   <CalendarDays size={32} className="text-text-muted mx-auto mb-2" />
-                  <p className="text-sm text-text-muted">No blocks scheduled</p>
+                  <p className="text-sm text-text-muted">{t('core.tasks.no_blocks_scheduled')}</p>
                 </div>
               </div>
             )}

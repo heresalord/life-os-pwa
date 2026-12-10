@@ -1,4 +1,6 @@
 import React from 'react'
+import { translate } from '../i18n'
+import { useAppStore } from '../store/useAppStore'
 
 interface State { hasError: boolean; error: Error | null }
 
@@ -16,7 +18,7 @@ interface Props {
  *
  * Usage:
  *   <ErrorBoundary>…</ErrorBoundary>
- *   <ErrorBoundary inline fallback={<span>Widget unavailable</span>}>…</ErrorBoundary>
+ *   <ErrorBoundary inline fallback={<span>…</span>}>…</ErrorBoundary>
  */
 export class ErrorBoundary extends React.Component<Props, State> {
   constructor(props: Props) {
@@ -37,28 +39,30 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
     if (this.props.fallback) return this.props.fallback
 
+    const locale = useAppStore.getState().locale
+    const t = (key: string) => translate(locale, key)
     if (this.props.inline) {
       return (
-        <div className="flex items-center justify-center p-4 text-xs text-text-muted">
-          Component unavailable
+        <div className="flex items-center justify-center p-4 text-xs text-text-muted" role="alert">
+          {t('shell.error_boundary.component_unavailable')}
         </div>
       )
     }
 
     return (
-      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-4 p-6 text-center">
+      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-4 p-6 text-center" role="alert">
         <div className="text-3xl font-display text-accent">Kairo</div>
         <div className="space-y-2">
-          <p className="text-sm font-semibold text-text">Something went wrong</p>
+          <p className="text-sm font-semibold text-text">{t('shell.error_boundary.title')}</p>
           <p className="text-xs text-text-muted max-w-xs leading-relaxed font-mono bg-surface-2 px-3 py-2 rounded-lg border border-border">
-            {this.state.error?.message ?? 'Unknown error'}
+            {t('shell.error_boundary.description')}
           </p>
         </div>
         <button
           onClick={() => window.location.reload()}
-          className="px-5 py-2 bg-accent text-bg text-sm font-semibold rounded-xl hover:bg-accent/90 transition-colors"
+          className="px-5 py-2 min-h-[44px] bg-accent text-bg text-sm font-semibold rounded-xl hover:bg-accent/90 transition-colors"
         >
-          Reload App
+          {t('shell.error_boundary.reload')}
         </button>
       </div>
     )

@@ -3,11 +3,13 @@ import { useGoalEventsQuery } from '../../hooks/useGoalEventsQuery'
 import { useBooksQuery } from '../../hooks/useBooksQuery'
 import { useDailyRecord } from '../../hooks/useDailyRecord'
 import { useAppStore } from '../../store/useAppStore'
+import { useTranslation } from '../../i18n'
 
 const MOOD_EMOJI = ['', '😶', '😕', '😐', '🙂', '😊']
-const MOOD_LABEL = ['', 'Low', 'Difficult', 'Okay', 'Good', 'Great']
 
 export function MoodGoalsBooksPanel() {
+  const { t, formatNumber, formatPercent } = useTranslation()
+  const moodLabels = ['', t('daily.mood.low'), t('daily.mood.difficult'), t('daily.mood.okay'), t('daily.mood.good'), t('daily.mood.great')]
   const { selectedDate } = useAppStore()
   const { data: record } = useDailyRecord(selectedDate)
   const { data: goals = [] } = useGoalsQuery('active')
@@ -41,15 +43,15 @@ export function MoodGoalsBooksPanel() {
       {record?.mood ? (
         <div className="flex items-center gap-2">
           <span className="text-2xl">{MOOD_EMOJI[record.mood]}</span>
-          <span className="text-sm text-text-secondary">{MOOD_LABEL[record.mood]} day</span>
+          <span className="text-sm text-text-secondary">{t('daily.mood.day', { label: moodLabels[record.mood] })}</span>
         </div>
       ) : (
-        <p className="text-xs text-text-muted italic">Mood not logged today</p>
+        <p className="text-xs text-text-muted italic">{t('daily.mood.not_logged_today')}</p>
       )}
 
       {/* Top 3 active goals with real progress */}
       {goals.length === 0 ? (
-        <p className="text-xs text-text-muted italic">No active goals</p>
+        <p className="text-xs text-text-muted italic">{t('daily.goals.no_active')}</p>
       ) : (
         <div className="space-y-3">
           {sortedGoals.map(g => {
@@ -63,8 +65,8 @@ export function MoodGoalsBooksPanel() {
                   <span className="truncate pr-2">{g.name}</span>
                   <span className="flex-shrink-0 tabular-nums">
                     {g.target
-                      ? `${progress} / ${g.target} · ${pct}%`
-                      : `${progress}`}
+                      ? `${formatNumber(progress)} / ${formatNumber(g.target)} · ${formatPercent(pct / 100)}`
+                      : formatNumber(progress)}
                   </span>
                 </div>
                 <div className="h-1 bg-surface-2 rounded-full overflow-hidden">
@@ -82,7 +84,7 @@ export function MoodGoalsBooksPanel() {
       {/* Current book */}
       {book && (
         <div className="pt-3 border-t border-border">
-          <p className="text-xs text-text-muted mb-1">Currently reading</p>
+          <p className="text-xs text-text-muted mb-1">{t('daily.goals.currently_reading')}</p>
           <p className="text-sm text-text font-medium truncate">{book.title}</p>
           {book.author && <p className="text-xs text-text-muted">{book.author}</p>}
           {book.total_pages ? (
@@ -94,11 +96,11 @@ export function MoodGoalsBooksPanel() {
                 />
               </div>
               <p className="text-xs text-text-muted mt-1">
-                {book.current_page ?? 0} / {book.total_pages} pages · {bookPct}%
+                {t('daily.goals.pages_progress', { current: formatNumber(book.current_page ?? 0), total: formatNumber(book.total_pages), percent: formatPercent(bookPct / 100) })}
               </p>
             </>
           ) : (
-            <p className="text-xs text-text-muted mt-1">{book.current_page ?? 0} pages read</p>
+            <p className="text-xs text-text-muted mt-1">{t('daily.goals.pages_read', { count: book.current_page ?? 0 })}</p>
           )}
         </div>
       )}

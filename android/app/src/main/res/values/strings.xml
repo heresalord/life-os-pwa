@@ -7,4 +7,16 @@
     <string name="widget_tasks_description">Shows pending and completed tasks for today</string>
     <string name="widget_finance_description">Shows total balance and today\'s income and expenses</string>
     <string name="widget_inbox_description">Shows unprocessed inbox items and latest capture</string>
+    <string name="widget_tasks_label">Tasks Today</string>
+    <string name="widget_finance_label">Finance Snapshot</string>
+    <string name="widget_inbox_label">Inbox</string>
+    <string name="widget_finance_title">FINANCE</string>
+    <string name="widget_total_balance">Total Balance</string>
+    <string name="widget_income">Income</string>
+    <string name="widget_expenses">Expenses</string>
+    <string name="widget_inbox_title">INBOX</string>
+    <string name="widget_inbox_capture">Tap to capture a thought</string>
+    <string name="widget_tasks_title">TASKS TODAY</string>
+    <string name="widget_pending">pending</string>
+    <string name="widget_no_priority_task">No priority task</string>
 </resources>

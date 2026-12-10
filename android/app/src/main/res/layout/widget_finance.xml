@@ -24,7 +24,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="FINANCE"
+            android:text="@string/widget_finance_title"
             android:textSize="9sp"
             android:letterSpacing="0.12"
             android:textColor="#99FFFFFF"
@@ -45,7 +45,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Total Balance"
+        android:text="@string/widget_total_balance"
         android:textSize="10sp"
         android:textColor="#80FFFFFF"
         android:fontFamily="sans-serif"
@@ -83,7 +83,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Income"
+                android:text="@string/widget_income"
                 android:textSize="9sp"
                 android:textColor="#80FFFFFF"
                 android:fontFamily="sans-serif" />
@@ -107,7 +107,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Expenses"
+                android:text="@string/widget_expenses"
                 android:textSize="9sp"
                 android:textColor="#80FFFFFF"
                 android:fontFamily="sans-serif" />

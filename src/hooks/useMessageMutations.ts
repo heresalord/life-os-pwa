@@ -7,15 +7,12 @@ import {
   muteConversation,
 } from '../api/messages'
 import { useAuth } from './useAuth'
-import { useDb } from '../db/DbContext'
-import { enqueueOutboxItem } from '../lib/sync'
 import { haptic } from '../lib/haptic'
-import type { Message, MessageAttachment } from '../db/schema'
+import type { Message, MessageAttachment } from '../types/models'
 
 export function useMessageMutations(conversationId?: string) {
   const qc = useQueryClient()
   const { user } = useAuth()
-  const db = useDb()
 
   const queryKey = ['messages', conversationId]
 
@@ -27,38 +24,13 @@ export function useMessageMutations(conversationId?: string) {
       replyTo,
     }: {
       body?: string | null
-      kind?: 'text' | 'attachment' | 'system'
+      kind?: 'text' | 'attachment'
       attachment?: MessageAttachment | null
       replyTo?: string | null
     }) => {
       if (!conversationId || !user) throw new Error('Missing conversation or user')
 
       const messageId = crypto.randomUUID()
-      const isOnline = navigator.onLine
-
-      if (!isOnline) {
-        // Queue in Dexie outbox for offline sending
-        const offlineMsg: Message = {
-          id: messageId,
-          conversation_id: conversationId,
-          sender_id: user.id,
-          kind,
-          body: body ?? null,
-          attachment: attachment ? (attachment as any) : null,
-          reply_to: replyTo ?? null,
-          created_at: new Date().toISOString(),
-          edited_at: null,
-          deleted_at: null,
-        }
-        await enqueueOutboxItem(
-          db,
-          'messages',
-          'insert',
-          messageId,
-          offlineMsg as unknown as Record<string, unknown>
-        )
-        return offlineMsg
-      }
 
       return await sendMessage({
         id: messageId,

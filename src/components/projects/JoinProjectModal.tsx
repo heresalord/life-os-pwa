@@ -1,13 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { KeyRound, X, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { redeemShareCode } from '../../lib/share'
-import { supabase } from '../../lib/supabase'
-import { useDb } from '../../db/DbContext'
 import { useAuth } from '../../hooks/useAuth'
 import { queryClient } from '../../lib/queryClient'
 import { QK } from '../../lib/queryKeys'
-import type { Project } from '../../db/schema'
+import { useTranslation } from '../../i18n'
 
 export interface JoinProjectModalProps {
   isOpen: boolean
@@ -16,7 +14,8 @@ export interface JoinProjectModalProps {
 }
 
 export function JoinProjectModal({ isOpen, onClose, onSuccess }: JoinProjectModalProps) {
-  const db = useDb()
+  const { t } = useTranslation()
+  const uid = useId()
   const { user } = useAuth()
   const [code, setCode] = useState('')
   const [loading, setLoading] = useState(false)
@@ -35,21 +34,10 @@ export function JoinProjectModal({ isOpen, onClose, onSuccess }: JoinProjectModa
       const shared = await redeemShareCode(cleanCode)
 
       if (shared.item_type !== 'project') {
-        throw new Error('This share code is not for a project')
+        throw new Error(t('domains.projects.errorNotProject'))
       }
 
-      // Fetch the shared project record from Supabase and cache it locally in Dexie
-      const { data: projData, error: projErr } = await supabase
-        .from('projects')
-        .select('*')
-        .eq('id', shared.item_id)
-        .single()
-
-      if (projErr) {
-        console.warn('[JoinProjectModal] Error fetching joined project:', projErr)
-      } else if (projData) {
-        await db.projects.put(projData as Project)
-      }
+      // The projects query now reads owned + shared projects from Supabase.
 
       if (user?.id) {
         await queryClient.invalidateQueries({ queryKey: QK.projects(user.id) })
@@ -64,7 +52,8 @@ export function JoinProjectModal({ isOpen, onClose, onSuccess }: JoinProjectModa
       }, 1000)
     } catch (err: any) {
       console.error('[JoinProjectModal] redeem error:', err)
-      setError(err?.message || 'Invalid or expired share code')
+      // Do not surface raw server errors; show a localized message.
+      setError(err?.message === t('domains.projects.errorNotProject') ? err.message : t('domains.projects.errorInvalidCode'))
     } finally {
       setLoading(false)
     }
@@ -95,10 +84,10 @@ export function JoinProjectModal({ isOpen, onClose, onSuccess }: JoinProjectModa
               </div>
               <div>
                 <Dialog.Title className="text-base font-semibold text-text">
-                  Join with Code
+                  {t('domains.projects.joinTitle')}
                 </Dialog.Title>
                 <Dialog.Description className="text-xs text-text-muted mt-0.5">
-                  Enter an invite code to join a collaborative project
+                  {t('domains.projects.joinSubtitle')}
                 </Dialog.Description>
               </div>
             </div>
@@ -106,7 +95,7 @@ export function JoinProjectModal({ isOpen, onClose, onSuccess }: JoinProjectModa
               onClick={handleClose}
               disabled={loading}
               className="p-2 rounded-full hover:bg-surface-2 text-text-muted hover:text-text transition-colors disabled:opacity-50"
-              aria-label="Close"
+              aria-label={t('common.close')}
             >
               <X size={16} />
             </Dialog.Close>
@@ -114,64 +103,64 @@ export function JoinProjectModal({ isOpen, onClose, onSuccess }: JoinProjectModa
 
           <form onSubmit={handleJoin} className="space-y-4">
             {error && (
-              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-danger/10 border border-danger/20 text-danger text-xs animate-in fade-in duration-150">
+              <div role="alert" className="flex items-start gap-2.5 p-3 rounded-xl bg-danger/10 border border-danger/20 text-danger text-xs animate-in fade-in duration-150">
                 <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{error}</span>
               </div>
             )}
 
             {success && (
-              <div className="flex items-center gap-2.5 p-3 rounded-xl bg-success/10 border border-success/20 text-success text-xs animate-in fade-in duration-150">
+              <div role="status" className="flex items-center gap-2.5 p-3 rounded-xl bg-success/10 border border-success/20 text-success text-xs animate-in fade-in duration-150">
                 <CheckCircle2 size={16} className="flex-shrink-0" />
-                <span className="font-medium">Successfully joined project! Loading...</span>
+                <span className="font-medium">{t('domains.projects.joinSuccess')}</span>
               </div>
             )}
 
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">
-                Invite Code
+              <label htmlFor={`${uid}-invite-code`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">
+                {t('domains.projects.inviteCode')}
               </label>
-              <input
+              <input id={`${uid}-invite-code`}
                 autoFocus
                 type="text"
                 required
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
-                placeholder="SHARE-XXXXXX"
+                placeholder="SHARE-XXXXXX" aria-label={t('domains.projects.inviteCode')}
                 disabled={loading || success}
-                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2.5 text-sm text-text placeholder-text-muted focus:outline-none transition-colors font-mono tracking-wider disabled:opacity-50 uppercase"
+                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2.5 text-sm text-text placeholder-text-muted transition-colors font-mono tracking-wider disabled:opacity-50 uppercase"
               />
-              <p className="text-[11px] text-text-muted mt-1.5">
-                Paste the invite code shared with you by the project owner.
+              <p className="text-xs text-text-muted mt-1.5">
+                {t('domains.projects.inviteHint')}
               </p>
             </div>
 
             <div className="flex items-center gap-3 pt-2">
-              <button
+              <button aria-label={t('common.cancel')}
                 type="button"
                 onClick={handleClose}
                 disabled={loading}
-                className="flex-1 py-2.5 px-4 rounded-xl border border-border text-xs font-semibold text-text hover:bg-surface-2 transition-all disabled:opacity-50"
+                className="flex-1 py-2.5 min-h-11 px-4 rounded-xl border border-border text-xs font-semibold text-text hover:bg-surface-2 transition-all disabled:opacity-50"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 disabled={!code.trim() || loading || success}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-accent text-bg text-xs font-semibold hover:bg-accent-dim active:scale-[0.99] transition-all disabled:opacity-50 shadow-sm flex items-center justify-center gap-2"
+                className="flex-1 py-2.5 min-h-11 px-4 rounded-xl bg-accent text-bg text-xs font-semibold hover:bg-accent-dim active:scale-[0.99] transition-all disabled:opacity-50 shadow-sm flex items-center justify-center gap-2"
               >
                 {loading ? (
                   <>
                     <Loader2 size={14} className="animate-spin" />
-                    <span>Joining...</span>
+                    <span>{t('domains.projects.joining')}</span>
                   </>
                 ) : success ? (
                   <>
                     <CheckCircle2 size={14} />
-                    <span>Joined</span>
+                    <span>{t('domains.projects.joined')}</span>
                   </>
                 ) : (
-                  'Join Project'
+                  t('domains.projects.joinProject')
                 )}
               </button>
             </div>

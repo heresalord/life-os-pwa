@@ -2,10 +2,13 @@ import { useState } from 'react'
 import { X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useAuth } from '../../hooks/useAuth'
-import { enqueueOutboxItem } from '../../lib/sync'
-import { useDb } from '../../db/DbContext'
+import { insertRow } from '../../lib/online'
+import { showToast } from '../../lib/toast'
+import { translateCurrent } from '../../i18n'
+import { normalizeError } from '../../lib/errors'
 import { queryClient } from '../../lib/queryClient'
 import { QK } from '../../lib/queryKeys'
+import { useTranslation } from '../../i18n'
 import { hapticLight } from '../../lib/haptics'
 
 const TYPES = ['thought', 'idea', 'worry', 'todo', 'other'] as const
@@ -16,7 +19,7 @@ interface QuickCaptureModalProps {
 }
 
 export function QuickCaptureModal({ open, onOpenChange }: QuickCaptureModalProps) {
-  const db = useDb()
+  const { t } = useTranslation()
   const [text, setText] = useState('')
   const [type, setType] = useState<typeof TYPES[number]>('thought')
   const [saving, setSaving] = useState(false)
@@ -40,10 +43,13 @@ export function QuickCaptureModal({ open, onOpenChange }: QuickCaptureModalProps
       updated_at: now,
     }
 
-    await db.transaction('rw', [db.inbox_items, db.outbox], async () => {
-      await db.inbox_items.add(item as Parameters<typeof db.inbox_items.add>[0])
-      await enqueueOutboxItem(db, 'inbox_items', 'insert', item.id, item, null)
-    })
+    try {
+      await insertRow('inbox_items', { ...item, deleted_at: null })
+    } catch (err) {
+      showToast(translateCurrent(normalizeError(err).messageKey), 'error')
+      setSaving(false)
+      return
+    }
     queryClient.invalidateQueries({ queryKey: QK.inboxAll() })
     hapticLight()
 
@@ -64,22 +70,24 @@ export function QuickCaptureModal({ open, onOpenChange }: QuickCaptureModalProps
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-5 sm:hidden" />
 
           <div className="flex items-center justify-between mb-4">
-            <Dialog.Title className="text-base font-medium text-text">Quick Capture</Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text transition-colors">
+            <Dialog.Title className="text-base font-medium text-text">{t('core.inbox.quick_capture')}</Dialog.Title>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text transition-colors min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
               <X size={18} />
             </Dialog.Close>
           </div>
 
-          <div className="flex gap-2 flex-wrap mb-4">
-            {TYPES.map(t => (
+          <div role="group" aria-label={t('core.inbox.capture_type_label')} className="flex gap-2 flex-wrap mb-4">
+            {TYPES.map(typeOption => (
               <button
-                key={t}
-                onClick={() => setType(t)}
-                className={`px-3 py-1 rounded-full text-xs font-medium capitalize transition-colors ${
-                  type === t ? 'bg-accent text-bg' : 'bg-surface-2 text-text-secondary hover:bg-muted'
+                key={typeOption}
+                type="button"
+                aria-pressed={type === typeOption}
+                onClick={() => setType(typeOption)}
+                className={`px-3 py-1 min-h-11 rounded-full text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
+                  type === typeOption ? 'bg-accent text-bg' : 'bg-surface-2 text-text-secondary hover:bg-muted'
                 }`}
               >
-                {t}
+                {t(`core.inbox.type_${typeOption}`)}
               </button>
             ))}
           </div>
@@ -89,19 +97,19 @@ export function QuickCaptureModal({ open, onOpenChange }: QuickCaptureModalProps
             value={text}
             onChange={e => setText(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleCapture() }}
-            placeholder="What's on your mind?"
+            placeholder={t('core.inbox.mind_placeholder')}
             rows={3}
-            className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-accent focus:outline-none resize-none transition-colors text-sm"
+            className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-accent resize-none transition-colors text-sm"
           />
           {/* Show keyboard shortcut only on devices with a fine pointer (desktop) */}
-          <p className="text-xs text-text-muted mt-2 mb-4 hidden [@media(pointer:fine)]:block">⌘↵ to save</p>
+          <p className="text-xs text-text-muted mt-2 mb-4 hidden [@media(pointer:fine)]:block">{t('core.inbox.shortcut_save')}</p>
 
-          <button
+          <button aria-label={saving ? t('core.common.saving') : t('core.inbox.capture')}
             onClick={handleCapture}
             disabled={!text.trim() || saving}
             className="w-full bg-accent text-bg font-medium rounded-xl py-3 hover:bg-accent-dim transition-colors disabled:opacity-50"
           >
-            {saving ? 'Saving...' : 'Capture'}
+            {saving ? t('core.common.saving') : t('core.inbox.capture')}
           </button>
         </Dialog.Content>
       </Dialog.Portal>

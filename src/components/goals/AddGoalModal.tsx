@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useId, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   Plus,
@@ -17,6 +17,8 @@ import {
   Check
 } from 'lucide-react'
 import { useGoalMutations } from '../../hooks/useGoalMutations'
+import { useTranslation, parseLocalizedNumber } from '../../i18n'
+import { useUserSettings } from '../../hooks/useUserSettings'
 
 type TrackerType = 'target' | 'habit' | 'average' | 'project'
 type MeasurementType = 'count' | 'currency' | 'time' | 'percentage' | 'binary'
@@ -37,7 +39,7 @@ const CATEGORIES = [
 const TEMPLATES = [
   {
     category: 'Health',
-    name: 'Drink 8 glasses of water',
+    id: 'water',
     tracker_type: 'average' as TrackerType,
     measurement_type: 'count' as MeasurementType,
     target: 8,
@@ -45,7 +47,7 @@ const TEMPLATES = [
   },
   {
     category: 'Fitness',
-    name: 'Hit the gym / Work out',
+    id: 'gym',
     tracker_type: 'habit' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
@@ -53,7 +55,7 @@ const TEMPLATES = [
   },
   {
     category: 'Finance',
-    name: 'Save emergency fund',
+    id: 'emergency',
     tracker_type: 'target' as TrackerType,
     measurement_type: 'currency' as MeasurementType,
     target: 5000,
@@ -61,7 +63,7 @@ const TEMPLATES = [
   },
   {
     category: 'Learning',
-    name: 'Read 30 minutes',
+    id: 'read',
     tracker_type: 'habit' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
@@ -69,7 +71,7 @@ const TEMPLATES = [
   },
   {
     category: 'Career',
-    name: 'Apply for jobs',
+    id: 'jobs',
     tracker_type: 'target' as TrackerType,
     measurement_type: 'count' as MeasurementType,
     target: 10,
@@ -77,7 +79,7 @@ const TEMPLATES = [
   },
   {
     category: 'Relationships',
-    name: 'Call family members',
+    id: 'family',
     tracker_type: 'habit' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
@@ -85,7 +87,7 @@ const TEMPLATES = [
   },
   {
     category: 'Mindfulness',
-    name: 'Meditate 10 minutes',
+    id: 'meditate',
     tracker_type: 'habit' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
@@ -93,7 +95,7 @@ const TEMPLATES = [
   },
   {
     category: 'Creative',
-    name: 'Practice instrument / Draw',
+    id: 'instrument',
     tracker_type: 'habit' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
@@ -101,16 +103,15 @@ const TEMPLATES = [
   },
   {
     category: 'Travel',
-    name: 'Euro Trip planning',
+    id: 'trip',
     tracker_type: 'project' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
     habit_schedule: { frequency: 'daily' as const, days: [] },
-    milestones: 'Book flights, Reserve hotels, Plan itinerary, Pack bags'
   },
   {
     category: 'Routine',
-    name: 'Wake up at 7 AM',
+    id: 'wake',
     tracker_type: 'habit' as TrackerType,
     measurement_type: 'binary' as MeasurementType,
     target: 1,
@@ -118,15 +119,7 @@ const TEMPLATES = [
   }
 ]
 
-const DAYS_OF_WEEK = [
-  { label: 'S', value: 0 },
-  { label: 'M', value: 1 },
-  { label: 'T', value: 2 },
-  { label: 'W', value: 3 },
-  { label: 'T', value: 4 },
-  { label: 'F', value: 5 },
-  { label: 'S', value: 6 }
-]
+const DAY_VALUES = [0, 1, 2, 3, 4, 5, 6]
 
 import { useProjectsQuery } from '../../hooks/useProjectsQuery'
 import { SheetSelect } from '../SheetSelect'
@@ -137,6 +130,13 @@ interface Props {
 }
 
 export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
+  const { t, locale, formatDate } = useTranslation()
+  const uid = useId()
+  const { data: settings } = useUserSettings()
+  const currency = settings?.currency ?? 'USD'
+  const dayValues = locale === 'fr' ? [1, 2, 3, 4, 5, 6, 0] : DAY_VALUES
+  const weekdayLabel = (value: number, style: 'narrow' | 'long') =>
+    formatDate(new Date(2024, 0, 1 + ((value + 6) % 7)), { weekday: style })
   const [openState, setOpenState] = useState(false)
   const isControlled = openProp !== undefined
   const open = isControlled ? openProp : openState
@@ -161,18 +161,14 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
   const { addGoal, addMilestone } = useGoalMutations()
 
   const handleSelectTemplate = (tpl: typeof TEMPLATES[number]) => {
-    setName(tpl.name)
+    setName(t(`domains.goals.templates.${tpl.id}.name`))
     setTrackerType(tpl.tracker_type)
     setCategory(tpl.category)
     setTarget(tpl.target.toString())
     setMeasurementType(tpl.measurement_type)
     setHabitFrequency(tpl.habit_schedule.frequency)
     setHabitDays(tpl.habit_schedule.days)
-    if ('milestones' in tpl) {
-      setInitialMilestones((tpl as any).milestones || '')
-    } else {
-      setInitialMilestones('')
-    }
+    setInitialMilestones(tpl.id === 'trip' ? t('domains.goals.templates.trip.milestones') : '')
   }
 
   const toggleDay = (day: number) => {
@@ -185,7 +181,7 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
     e.preventDefault()
     if (!name.trim()) return
 
-    const parsedTarget = trackerType === 'habit' ? 1 : parseFloat(target) || 0
+    const parsedTarget = trackerType === 'habit' ? 1 : parseLocalizedNumber(target) || 0
 
     // Add Goal
     const goal = await addGoal.mutateAsync({
@@ -238,8 +234,8 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
     <Dialog.Root open={open} onOpenChange={setOpen}>
       {!isControlled && (
         <Dialog.Trigger asChild>
-          <button className="w-full flex items-center justify-center gap-2 py-4 bg-surface-2 border border-dashed border-border rounded-2xl text-text-secondary hover:text-text hover:border-text-muted transition-all duration-200 text-sm font-medium shadow-sm hover:shadow active:scale-98">
-            <Plus size={16} /> New Goal
+          <button aria-label={t('domains.goals.newGoal')} className="w-full flex items-center justify-center gap-2 py-4 bg-surface-2 border border-dashed border-border rounded-2xl text-text-secondary hover:text-text hover:border-text-muted transition-all duration-200 text-sm font-medium shadow-sm hover:shadow active:scale-98">
+            <Plus size={16} /> {t('domains.goals.newGoal')}
           </button>
         </Dialog.Trigger>
       )}
@@ -252,20 +248,20 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
             <div>
-              <Dialog.Title className="text-base font-semibold text-text">Create New Goal</Dialog.Title>
+              <Dialog.Title className="text-base font-semibold text-text">{t('domains.goals.createNewGoal')}</Dialog.Title>
               <Dialog.Description className="text-xs text-text-muted mt-0.5">
-                Set a SMART goal to track your success
+                {t('domains.goals.smartSubtitle')}
               </Dialog.Description>
             </div>
-            <Dialog.Close className="p-2 rounded-full hover:bg-surface-2 text-text-muted hover:text-text transition-colors">
+            <Dialog.Close aria-label={t('common.close')} className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-surface-2 text-text-muted hover:text-text transition-colors">
               <X size={16} />
             </Dialog.Close>
           </div>
 
           {/* Templates Section */}
           <div className="mb-5">
-            <div className="flex items-center gap-1 text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-2">
-              <Sparkles size={11} className="text-accent" /> Custom Templates
+            <div className="flex items-center gap-1 text-xs font-bold text-text-secondary uppercase tracking-wider mb-2">
+              <Sparkles size={11} className="text-accent" /> {t('domains.goals.templatesTitle')}
             </div>
             <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none snap-x -mx-5 px-5">
               {TEMPLATES.map((tpl, i) => {
@@ -279,15 +275,15 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
                     className="flex-shrink-0 w-36 snap-start bg-surface-2 border border-border/80 hover:border-accent/40 rounded-xl p-3 text-left transition-all duration-200 group"
                   >
                     <div className="flex items-center justify-between mb-2">
-                      <span className={`p-2 rounded-lg border text-[10px] font-medium ${catDef?.color || ''}`}>
+                      <span className={`p-2 rounded-lg border text-xs font-medium ${catDef?.color || ''}`}>
                         <Icon size={12} />
                       </span>
-                      <span className="text-[9px] font-semibold uppercase tracking-wider text-text-muted group-hover:text-accent transition-colors">
-                        {tpl.tracker_type}
+                      <span className="text-xs font-semibold uppercase tracking-wider text-text-muted group-hover:text-accent transition-colors">
+                        {t(`domains.goals.type${tpl.tracker_type[0].toUpperCase()}${tpl.tracker_type.slice(1)}`)}
                       </span>
                     </div>
                     <h4 className="text-xs font-semibold text-text line-clamp-2 leading-snug">
-                      {tpl.name}
+                      {t(`domains.goals.templates.${tpl.id}.name`)}
                     </h4>
                   </button>
                 )
@@ -298,41 +294,42 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Goal name */}
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Goal Name</label>
-              <input
+              <label htmlFor={`${uid}-goal-name`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.goalName')}</label>
+              <input id={`${uid}-goal-name`}
                 autoFocus
                 type="text"
                 required
-                placeholder="e.g. Read 20 books"
+                placeholder={t('domains.goals.goalNamePlaceholder')} aria-label={t('domains.goals.goalName')}
                 value={name}
                 onChange={e => setName(e.target.value)}
-                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text placeholder-text-muted focus:outline-none transition-colors"
+                className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text placeholder-text-muted transition-colors"
               />
             </div>
 
             {/* Tracker Type Selection */}
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Tracker Type</label>
-              <div className="grid grid-cols-4 gap-2">
-                {(['target', 'habit', 'average', 'project'] as TrackerType[]).map(t => (
+              <span id={`${uid}-tracker-type`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.trackerType')}</span>
+              <div role="group" aria-labelledby={`${uid}-tracker-type`} className="grid grid-cols-4 gap-2">
+                {(['target', 'habit', 'average', 'project'] as TrackerType[]).map(tt => (
                   <button
-                    key={t}
+                    key={tt}
                     type="button"
+                    aria-pressed={trackerType === tt}
                     onClick={() => {
-                      setTrackerType(t)
-                      if (t === 'habit') {
+                      setTrackerType(tt)
+                      if (tt === 'habit') {
                         setMeasurementType('binary')
-                      } else if (t === 'project') {
+                      } else if (tt === 'project') {
                         setMeasurementType('count')
                       }
                     }}
-                    className={`py-2 px-1 rounded-xl text-[11px] font-semibold border transition-all text-center capitalize ${
-                      trackerType === t
+                    className={`py-2 px-1 rounded-xl text-xs font-semibold border transition-all text-center break-words min-h-11 ${
+                      trackerType === tt
                         ? 'bg-accent/10 border-accent text-accent shadow-sm'
                         : 'border-border text-text-secondary hover:text-text hover:bg-surface-2'
                     }`}
                   >
-                    {t}
+                    {t(`domains.goals.type${tt[0].toUpperCase()}${tt.slice(1)}`)}
                   </button>
                 ))}
               </div>
@@ -340,8 +337,8 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
 
             {/* Category Select Chips */}
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Category</label>
-              <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto pr-1">
+              <span id={`${uid}-category`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.category')}</span>
+              <div role="group" aria-labelledby={`${uid}-category`} className="flex flex-wrap gap-2 max-h-24 overflow-y-auto pr-1">
                 {CATEGORIES.map(cat => {
                   const Icon = cat.icon
                   const isSelected = category === cat.name
@@ -349,6 +346,7 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
                     <button
                       key={cat.name}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => setCategory(cat.name)}
                       className={`flex items-center gap-2 px-3 py-2 rounded-full text-xs border transition-colors ${
                         isSelected
@@ -357,7 +355,7 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
                       }`}
                     >
                       <Icon size={12} />
-                      {cat.name}
+                      {t(`goals.categories.${cat.name}`, cat.name)}
                     </button>
                   )
                 })}
@@ -368,46 +366,49 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
             {trackerType === 'habit' && (
               <div className="bg-surface-2 border border-border/80 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-text">Frequency</span>
+                  <span className="text-xs font-semibold text-text">{t('domains.goals.frequency')}</span>
                   <div className="flex border border-border rounded-lg overflow-hidden p-0.5 bg-surface">
                     {(['daily', 'weekly'] as const).map(f => (
                       <button
                         key={f}
                         type="button"
+                        aria-pressed={habitFrequency === f}
                         onClick={() => setHabitFrequency(f)}
-                        className={`px-3 py-1 text-[11px] font-semibold rounded-md capitalize transition-colors ${
+                        className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors min-h-11 ${
                           habitFrequency === f ? 'bg-surface-2 text-text' : 'text-text-muted hover:text-text'
                         }`}
                       >
-                        {f}
+                        {t(f === 'daily' ? 'domains.goals.freqDaily' : 'domains.goals.freqWeekly')}
                       </button>
                     ))}
                   </div>
                 </div>
 
                 <div>
-                  <span className="block text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-2">Scheduled Days (Optional)</span>
+                  <span className="block text-xs font-bold text-text-secondary uppercase tracking-wider mb-2">{t('domains.goals.scheduledDaysOptional')}</span>
                   <div className="flex justify-between">
-                    {DAYS_OF_WEEK.map(d => {
-                      const active = habitDays.includes(d.value)
+                    {dayValues.map(value => {
+                      const active = habitDays.includes(value)
                       return (
                         <button
-                          key={d.value}
+                          key={value}
                           type="button"
-                          onClick={() => toggleDay(d.value)}
-                          className={`w-8 h-8 rounded-full border text-xs font-semibold flex items-center justify-center transition-all ${
+                          aria-pressed={active}
+                          aria-label={weekdayLabel(value, 'long')}
+                          onClick={() => toggleDay(value)}
+                          className={`w-11 h-11 rounded-full border text-xs font-semibold flex items-center justify-center transition-all ${
                             active
                               ? 'bg-accent text-bg border-accent shadow-sm'
                               : 'border-border text-text-muted hover:text-text hover:border-text-secondary'
                           }`}
                         >
-                          {d.label}
+                          {weekdayLabel(value, 'narrow')}
                         </button>
                       )
                     })}
                   </div>
-                  <p className="text-[10px] text-text-muted mt-2">
-                    If no days are selected, habit is active every day.
+                  <p className="text-xs text-text-muted mt-2">
+                    {t('domains.goals.noDaysHint')}
                   </p>
                 </div>
               </div>
@@ -417,31 +418,31 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
             {trackerType !== 'habit' && trackerType !== 'project' && (
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">
-                    {trackerType === 'average' ? 'Target Average' : 'Target Goal'}
+                  <label htmlFor={`${uid}-target`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">
+                    {t(trackerType === 'average' ? 'domains.goals.targetAverage' : 'domains.goals.targetGoal')}
                   </label>
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="any"
+                  <input id={`${uid}-target`}
+                    type="text"
+                    inputMode="decimal"
                     required
-                    placeholder="e.g. 100"
+                    aria-label={t(trackerType === 'average' ? 'domains.goals.targetAverage' : 'domains.goals.targetGoal')}
+                    placeholder={t('domains.goals.targetPlaceholder')}
                     value={target}
                     onChange={e => setTarget(e.target.value)}
-                    className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text focus:outline-none transition-colors"
+                    className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Measure Unit</label>
-                  <SheetSelect
-                    label="Measure Unit"
+                  <label htmlFor={`${uid}-measure-unit`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.measureUnit')}</label>
+                  <SheetSelect id={`${uid}-measure-unit`}
+                    label={t('domains.goals.measureUnit')}
                     value={measurementType}
                     onChange={(v) => setMeasurementType(v as MeasurementType)}
                     options={[
-                      { value: 'count', label: 'Count (Numbers)' },
-                      { value: 'currency', label: 'Currency ($)' },
-                      { value: 'time', label: 'Time (Hours)' },
-                      { value: 'percentage', label: 'Percentage (%)' },
+                      { value: 'count', label: t('domains.goals.unitCount') },
+                      { value: 'currency', label: t('domains.goals.unitCurrency', { currency }) },
+                      { value: 'time', label: t('domains.goals.unitTime') },
+                      { value: 'percentage', label: t('domains.goals.unitPercentage') },
                     ]}
                   />
                 </div>
@@ -451,61 +452,61 @@ export function AddGoalModal({ open: openProp, onOpenChange }: Props = {}) {
             {/* Initial Milestones Input for Project Tracker */}
             {trackerType === 'project' && (
               <div>
-                <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Initial Milestones (Comma separated)</label>
-                <textarea
-                  placeholder="e.g. Draft proposal, Setup repository, Final code push"
+                <label htmlFor={`${uid}-initial-milestones`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.initialMilestones')}</label>
+                <textarea id={`${uid}-initial-milestones`}
+                  placeholder={t('domains.goals.initialMilestonesPlaceholder')} aria-label={t('domains.goals.initialMilestones')}
                   rows={2}
                   value={initialMilestones}
                   onChange={e => setInitialMilestones(e.target.value)}
-                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text placeholder-text-muted focus:outline-none transition-colors resize-none"
+                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text placeholder-text-muted transition-colors resize-none"
                 />
               </div>
             )}
 
             {/* Link to Project */}
             <div>
-              <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">
-                Link to Project (optional)
+              <label htmlFor={`${uid}-link-project`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">
+                {t('domains.goals.linkProjectOptional')}
               </label>
-              <SheetSelect
-                label="Link to Project"
+              <SheetSelect id={`${uid}-link-project`}
+                label={t('domains.goals.linkProject')}
                 value={projectId}
                 onChange={setProjectId}
-                placeholder="No Project"
-                options={[{ value: '', label: 'No Project' }, ...(projects?.filter(p => !p.archived).map(p => ({ value: p.id, label: p.name })) ?? [])]}
+                placeholder={t('domains.goals.noProject')}
+                options={[{ value: '', label: t('domains.goals.noProject') }, ...(projects?.filter(p => !p.archived).map(p => ({ value: p.id, label: p.name })) ?? [])]}
               />
             </div>
 
             {/* Date / Deadline Selector (SMART) */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Start Date</label>
-                <input
+                <label htmlFor={`${uid}-start-date`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.startDate')}</label>
+                <input id={`${uid}-start-date`}
                   type="date"
                   value={startDate}
                   onChange={e => setStartDate(e.target.value)}
-                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text focus:outline-none transition-colors"
+                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text transition-colors"
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-text-secondary mb-2 uppercase tracking-wider">Deadline (SMART)</label>
-                <input
+                <label htmlFor={`${uid}-deadline`} className="block text-xs font-bold text-text-secondary mb-2 uppercase tracking-wider">{t('domains.goals.deadlineSmart')}</label>
+                <input id={`${uid}-deadline`}
                   type="date"
                   value={endDate}
                   onChange={e => setEndDate(e.target.value)}
-                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text focus:outline-none transition-colors"
+                  className="w-full bg-surface-2 border border-border focus:border-accent rounded-xl px-4 py-2 text-sm text-text transition-colors"
                 />
               </div>
             </div>
 
             {/* Submit Button */}
-            <button
+            <button aria-label={justCreated ? t('domains.goals.createdExcl') : addGoal.isPending ? t('domains.goals.creating') : t('domains.goals.createGoal')}
               type="submit"
               disabled={!name.trim() || addGoal.isPending || justCreated}
               className={`w-full font-semibold rounded-xl py-3 active:scale-[0.99] transition-all duration-300 disabled:opacity-50 text-sm shadow-sm flex items-center justify-center gap-2 ${justCreated ? 'bg-success text-bg' : 'bg-accent text-bg hover:bg-accent-dim'}`}
             >
               {justCreated && <Check size={16} />}
-              {justCreated ? 'Created!' : addGoal.isPending ? 'Creating…' : 'Create Goal'}
+              {justCreated ? t('domains.goals.createdExcl') : addGoal.isPending ? t('domains.goals.creating') : t('domains.goals.createGoal')}
             </button>
           </form>
         </Dialog.Content>

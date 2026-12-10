@@ -16,10 +16,10 @@ import { useTasksQuery } from '../../hooks/useTasksQuery'
 import { useTaskMutations } from '../../hooks/useTaskMutations'
 import { useAppStore } from '../../store/useAppStore'
 import { calculateDayScore } from '../../lib/scoreUtils'
-import { displayDate } from '../../lib/dateUtils'
 import { useAuth } from '../../hooks/useAuth'
 import { carryOverTasks } from '../../lib/carryOver'
-import { useDb } from '../../db/DbContext'
+import { selectRows } from '../../lib/online'
+import type { Note } from '../../types/models'
 import { haptic } from '../../lib/haptic'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { useDailyLogStreak } from '../../hooks/useDailyLogStreak'
@@ -27,44 +27,40 @@ import { useNoteMutations } from '../../hooks/useNoteMutations'
 import { useNotesQuery } from '../../hooks/useNotesQuery'
 import { applyTags } from '../../lib/noteTagUtils'
 import { useDraft } from '../../hooks/useDraft'
+import { useTranslation, speechLocale, type Locale } from '../../i18n'
 
 const MOOD_ICONS = [Frown, Annoyed, Meh, Smile, Laugh]
-const MOOD_LABELS = ['Low', 'Difficult', 'Okay', 'Good', 'Great']
 
-// Night journal preset sections key in localStorage
+// Night journal preset sections key in localStorage. Stored values are
+// stable section ids (legacy installs stored the English headings, which
+// are still recognised); headings are generated in the active locale.
 const NIGHT_SECTIONS_KEY = 'life-os-night-journal-sections'
-const DEFAULT_NIGHT_SECTIONS = ['Biggest Win', 'What Went Well', "What I'd Do Differently", "Tomorrow's Focus"]
+const DEFAULT_NIGHT_SECTIONS = ['biggest_win', 'went_well', 'do_differently', 'tomorrow_focus']
 
-const JOURNAL_TEMPLATES = {
-  blank: '',
-  gratitude: `## Morning Gratitude\n1. I am grateful for...\n2. I am grateful for...\n3. I am grateful for...\n\n## What would make today great?\n- [ ] \n- [ ] `,
-  weekly_review: `## Weekly Review\n### Achievements & Wins\n- \n\n### Challenges & Roadblocks\n- \n\n### Key Learnings\n- \n\n### Focus for Next Week\n- `,
-  stress_log: `## Stress Log\n### What is causing me stress?\n- \n\n### What can I control about it?\n- \n\n### Action Steps (Things I can do today/tomorrow)\n- [ ] `
-}
+type JournalTemplateKey = 'blank' | 'gratitude' | 'weekly_review' | 'stress_log'
 
-const TEMPLATE_OPTIONS = [
-  { key: 'blank' as const, label: 'Blank', icon: FileText },
-  { key: 'gratitude' as const, label: 'Gratitude', icon: Heart },
-  { key: 'weekly_review' as const, label: 'Weekly', icon: ListChecks },
-  { key: 'stress_log' as const, label: 'Stress', icon: Wind },
+const TEMPLATE_OPTIONS: { key: JournalTemplateKey; labelKey: string; icon: typeof FileText }[] = [
+  { key: 'blank', labelKey: 'daily.log.template_blank', icon: FileText },
+  { key: 'gratitude', labelKey: 'daily.log.template_gratitude', icon: Heart },
+  { key: 'weekly_review', labelKey: 'daily.log.template_weekly', icon: ListChecks },
+  { key: 'stress_log', labelKey: 'daily.log.template_stress', icon: Wind },
 ]
+
+// Generated journal section headings, in every supported locale, so a note
+// written in one language is still found (not duplicated) in the other.
+const MORNING_HEADINGS = ['Morning', 'Matin']
+const EVENING_HEADINGS = ['Evening', 'Soir']
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Format a date string to a friendly journal note title, e.g. "Journal – Sep 7, 2026" */
-function journalNoteTitle(dateStr: string): string {
-  try {
-    return `Journal – ${format(parseISO(dateStr + 'T12:00:00'), 'MMM d, yyyy')}`
-  } catch {
-    return `Journal – ${dateStr}`
-  }
-}
-
-/** Upsert a section (## heading) inside markdown content. */
-function upsertSection(content: string, heading: string, body: string): string {
+/** Upsert a section (## heading) inside markdown content. `aliases` are
+ *  equivalent headings in other locales; the section is rewritten under
+ *  `heading` (active locale) while its body — user content — is preserved. */
+function upsertSection(content: string, heading: string, body: string, aliases: string[] = []): string {
   const heading2 = `## ${heading}`
+  const knownHeadings = new Set([heading, ...aliases].map(h => `## ${h}`))
   const lines = content.split('\n')
-  const startIdx = lines.findIndex(l => l.trim() === heading2)
+  const startIdx = lines.findIndex(l => knownHeadings.has(l.trim()))
   if (startIdx === -1) {
     // Append new section
     const trimmed = content.trimEnd()
@@ -88,12 +84,11 @@ function upsertSection(content: string, heading: string, body: string): string {
  * the day → Evening, in chronological order, no matter when each piece
  * was written.
  */
-function insertTimestampedEntry(content: string, body: string, when: Date = new Date()): string {
-  const timeLabel = format(when, 'h:mm a')
+function insertTimestampedEntry(content: string, body: string, timeLabel: string): string {
   const entryBlock = `### ${timeLabel}\n${body.trim()}`
 
   const lines = content.split('\n')
-  const eveningIdx = lines.findIndex(l => l.trim() === '## Evening')
+  const eveningIdx = lines.findIndex(l => EVENING_HEADINGS.some(h => l.trim() === `## ${h}`))
 
   if (eveningIdx === -1) {
     // No evening section yet — append at the end (after Morning, if any)
@@ -106,11 +101,15 @@ function insertTimestampedEntry(content: string, body: string, when: Date = new 
   return `${before}\n\n${entryBlock}\n\n${after}`
 }
 
-/** Build night journal initial content from enabled sections. */
-function buildNightJournalTemplate(sections: string[], enabledMap: Record<string, boolean>): string {
+/** Build night journal initial content from enabled sections. Headings are
+ *  the localized labels; `id` is the stable stored section identifier. */
+function buildNightJournalTemplate(
+  sections: { id: string; label: string }[],
+  enabledMap: Record<string, boolean>,
+): string {
   return sections
-    .filter(s => enabledMap[s] !== false)
-    .map(s => `## ${s}\n`)
+    .filter(s => enabledMap[s.id] !== false)
+    .map(s => `## ${s.label}\n`)
     .join('\n\n')
 }
 
@@ -121,7 +120,7 @@ function extractHashtags(text: string): string[] {
 }
 
 // ─── Voice-to-text hook ───────────────────────────────────────────────────────
-function useVoiceInput(onResult: (text: string) => void) {
+function useVoiceInput(onResult: (text: string) => void, locale: Locale) {
   const [isListening, setIsListening] = useState(false)
   const isListeningRef = useRef(false)
   const recognitionRef = useRef<SpeechRecognition | null>(null)
@@ -154,7 +153,7 @@ function useVoiceInput(onResult: (text: string) => void) {
     const recognition = new SpeechRecognitionClass()
     recognition.continuous = true
     recognition.interimResults = false
-    recognition.lang = 'en-US'
+    recognition.lang = speechLocale(locale)
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
       let finalChunk = ''
@@ -199,7 +198,11 @@ function useVoiceInput(onResult: (text: string) => void) {
       isListeningRef.current = false
       setIsListening(false)
     }
-  }, [supported])
+  }, [supported, locale])
+
+  // Stop dictation if the language changes mid-session so recognition
+  // restarts in the newly selected language.
+  useEffect(() => { if (isListeningRef.current) stop() }, [locale, stop])
 
   useEffect(() => {
     return () => {
@@ -216,6 +219,37 @@ function useVoiceInput(onResult: (text: string) => void) {
 }
 
 export function DailyLogPage() {
+  const { t, locale, formatDate, formatTime, formatNumber, formatPercent } = useTranslation()
+  const moodLabels = [t('daily.mood.low'), t('daily.mood.difficult'), t('daily.mood.okay'), t('daily.mood.good'), t('daily.mood.great')]
+
+  // Resolve a stored night-section id (or legacy English heading, or a
+  // user-customised heading) to its display/generated heading. Custom
+  // headings are user content and pass through unchanged.
+  const nightSectionLabel = useCallback((section: string): string => {
+    const known: Record<string, string> = {
+      biggest_win: t('daily.log.night_section_biggest_win'),
+      'Biggest Win': t('daily.log.night_section_biggest_win'),
+      went_well: t('daily.log.night_section_went_well'),
+      'What Went Well': t('daily.log.night_section_went_well'),
+      do_differently: t('daily.log.night_section_do_differently'),
+      "What I'd Do Differently": t('daily.log.night_section_do_differently'),
+      tomorrow_focus: t('daily.log.night_section_tomorrow_focus'),
+      "Tomorrow's Focus": t('daily.log.night_section_tomorrow_focus'),
+    }
+    return known[section] ?? section
+  }, [t])
+
+  // Generated journal note title in the active locale.
+  const journalTitleFor = useCallback((dateStr: string): string => {
+    try {
+      return t('daily.log.journal_title', {
+        date: formatDate(dateStr + 'T12:00:00', { month: 'short', day: 'numeric', year: 'numeric' }),
+      })
+    } catch {
+      return t('daily.log.journal_title', { date: dateStr })
+    }
+  }, [t, formatDate])
+
   const { date: paramDate } = useParams<{ date: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -228,7 +262,6 @@ export function DailyLogPage() {
   const { data: tasks = [] } = useTasksQuery(activeDate)
   const { addTask, updateTask } = useTaskMutations(activeDate)
   const { user } = useAuth()
-  const db = useDb()
 
   // Notes
   const { addNote, updateNote } = useNoteMutations()
@@ -251,7 +284,7 @@ export function DailyLogPage() {
 
   // Template confirmation dialog state
   const [confirmTemplateOpen, setConfirmTemplateOpen] = useState(false)
-  const [pendingTemplateKey, setPendingTemplateKey] = useState<keyof typeof JOURNAL_TEMPLATES | null>(null)
+  const [pendingTemplateKey, setPendingTemplateKey] = useState<JournalTemplateKey | null>(null)
 
   // Wizard completion celebratory beat
   const [wizardCelebration, setWizardCelebration] = useState<boolean>(false)
@@ -283,7 +316,7 @@ export function DailyLogPage() {
       try {
         const dateObj = new Date(activeDate + 'T12:00:00')
         const yesterdayStr = format(subDays(dateObj, 1), 'yyyy-MM-dd')
-        const count = await carryOverTasks(db, user.id, yesterdayStr, activeDate)
+        const count = await carryOverTasks(user.id, yesterdayStr, activeDate)
         setCarryOverCount(count)
         localStorage.setItem(flagKey, String(count))
       } catch (err) {
@@ -293,7 +326,7 @@ export function DailyLogPage() {
       }
     }
     checkAndCarryOver()
-  }, [guidedMode, user, activeDate, carryOverRunning, db])
+  }, [guidedMode, user, activeDate, carryOverRunning])
 
   // --- Morning state ---
   const [energyAm, setEnergyAm] = useState<number>(3)
@@ -354,14 +387,14 @@ export function DailyLogPage() {
   // is deprecated in favor of timestamped entries appended directly into
   // the shared Notes/Journal note (see handleAddJournalEntry below). Old
   // data in that column is left untouched but no longer written to.
-  const [selectedTemplate, setSelectedTemplate] = useState<keyof typeof JOURNAL_TEMPLATES>('blank')
+  const [selectedTemplate, setSelectedTemplate] = useState<JournalTemplateKey>('blank')
 
   // --- UI Save Indicator ---
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'saving' | 'error'>('idle')
 
   // Voice-to-text for morning / evening guided wizard
-  const morningVoice = useVoiceInput((t) => setMorningJournal(prev => prev ? prev + ' ' + t : t))
-  const nightVoice = useVoiceInput((t) => setNightJournal(prev => prev ? prev + ' ' + t : t))
+  const morningVoice = useVoiceInput((text) => setMorningJournal(prev => prev ? prev + ' ' + text : text), locale)
+  const nightVoice = useVoiceInput((text) => setNightJournal(prev => prev ? prev + ' ' + text : text), locale)
 
   // Reset to step 1 and clear step draft whenever the wizard type changes
   useEffect(() => {
@@ -410,21 +443,21 @@ export function DailyLogPage() {
 
   // Populate morning/night journal from Notes Journal folder
   const journalNoteForDate = useMemo(() => {
-    const title = journalNoteTitle(activeDate)
+    const title = journalTitleFor(activeDate)
     return (allNotes as any[]).find(n =>
       (n.date === activeDate && (n.folder === 'Journal' || n.title?.toLowerCase().startsWith('journal'))) ||
       n.title === title
     ) ?? null
-  }, [allNotes, activeDate])
+  }, [allNotes, activeDate, journalTitleFor])
 
   useEffect(() => {
     if (!journalNoteForDate) return
     const content = journalNoteForDate.content as string ?? ''
     // Extract morning section — only if no draft exists
-    const morningMatch = content.match(/## Morning[^\n]*\n([\s\S]*?)(?=\n## |$)/)
+    const morningMatch = content.match(/## (?:Morning|Matin)[^\n]*\n([\s\S]*?)(?=\n## |$)/)
     if (morningMatch && !localStorage.getItem(draftKey('morning-journal'))) setMorningJournal(morningMatch[1].trim())
     // Extract evening section — only if no draft exists
-    const eveningMatch = content.match(/## Evening[^\n]*\n([\s\S]*?)(?=\n## |$)/)
+    const eveningMatch = content.match(/## (?:Evening|Soir)[^\n]*\n([\s\S]*?)(?=\n## |$)/)
     if (eveningMatch && !localStorage.getItem(draftKey('night-journal'))) setNightJournal(eveningMatch[1].trim())
   }, [journalNoteForDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -432,7 +465,7 @@ export function DailyLogPage() {
   useEffect(() => {
     if (nightJournal) return
     if (guidedMode === 'evening' && wizardStep === 3) {
-      const template = buildNightJournalTemplate(nightSections, nightSectionsEnabled)
+      const template = buildNightJournalTemplate(nightSections.map(id => ({ id, label: nightSectionLabel(id) })), nightSectionsEnabled)
       if (template.trim()) setNightJournal(template)
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -442,13 +475,13 @@ export function DailyLogPage() {
   const thisTimeLasYear = useMemo(() => {
     try {
       const lastYearDate = format(subDays(parseISO(activeDate + 'T12:00:00'), 365), 'yyyy-MM-dd')
-      const title = journalNoteTitle(lastYearDate)
+      const title = journalTitleFor(lastYearDate)
       return (allNotes as any[]).find(n =>
         (n.date === lastYearDate && (n.folder === 'Journal' || n.title?.toLowerCase().startsWith('journal'))) ||
         n.title === title
       ) ?? null
     } catch { return null }
-  }, [allNotes, activeDate])
+  }, [allNotes, activeDate, journalTitleFor])
 
   // Monthly journal stats
   const monthlyJournalStats = useMemo(() => {
@@ -485,19 +518,19 @@ export function DailyLogPage() {
   // the Morning and Evening sections) are preserved when the ritual saves.
   const saveJournalNote = useCallback(async (morningText: string, eveningText: string) => {
     if (!user) return
-    const title = journalNoteTitle(activeDate)
+    const title = journalTitleFor(activeDate)
 
-    // Always read the freshest note directly from Dexie right before merging
+    // Always read the freshest note from Supabase right before merging
     // — journalNoteForDate (derived from the live query) can lag a beat behind
     // writes made moments earlier in the same session, and merging against a
     // stale copy would silently erase whatever was just saved by the other
     // write path (wizard vs. the free-journal entry box).
-    const fresh = await db.notes.where('date').equals(activeDate).filter(n => n.folder === 'Journal').first()
+    const fresh = user ? (await selectRows<Note>('notes', user.id, q => q.eq('date', activeDate).eq('folder', 'Journal')))[0] : undefined
     let content = fresh?.content ?? ''
     const noteId = fresh?.id
 
-    if (morningText.trim()) content = upsertSection(content, 'Morning', morningText.trim())
-    if (eveningText.trim()) content = upsertSection(content, 'Evening', eveningText.trim())
+    if (morningText.trim()) content = upsertSection(content, t('daily.log.morning_heading'), morningText.trim(), MORNING_HEADINGS)
+    if (eveningText.trim()) content = upsertSection(content, t('daily.log.evening_heading'), eveningText.trim(), EVENING_HEADINGS)
     if (!content.trim()) return
 
     // Auto-tag from hashtags in journal content
@@ -518,7 +551,7 @@ export function DailyLogPage() {
         folder: 'Journal',
       })
     }
-  }, [user, activeDate, db.notes, addNote, updateNote])
+  }, [user, activeDate, addNote, updateNote, journalTitleFor, t])
 
   // ─── Append a timestamped entry to the day's journal note ────────────
   // This is the "free journaling throughout the day" entry point — distinct
@@ -534,14 +567,14 @@ export function DailyLogPage() {
     setAddingEntry(true)
     haptic('light')
     try {
-      // Same rule as saveJournalNote: always read fresh from Dexie right
+      // Same rule as saveJournalNote: always read fresh from Supabase right
       // before merging, never from journalNoteForDate, to avoid clobbering a
       // save that landed moments earlier via the wizard.
-      const fresh = await db.notes.where('date').equals(activeDate).filter(n => n.folder === 'Journal').first()
+      const fresh = user ? (await selectRows<Note>('notes', user.id, q => q.eq('date', activeDate).eq('folder', 'Journal')))[0] : undefined
       const baseContent = fresh?.content ?? ''
       const noteId = fresh?.id
 
-      const merged = insertTimestampedEntry(baseContent, text.trim())
+      const merged = insertTimestampedEntry(baseContent, text.trim(), formatTime(new Date()))
       const hashtags = extractHashtags(merged)
       const finalContent = hashtags.length > 0 ? applyTags(merged, hashtags) : merged
 
@@ -553,7 +586,7 @@ export function DailyLogPage() {
         })
       } else {
         await addNote.mutateAsync({
-          title: journalNoteTitle(activeDate),
+          title: journalTitleFor(activeDate),
           content: finalContent,
           date: activeDate,
           folder: 'Journal',
@@ -566,7 +599,7 @@ export function DailyLogPage() {
     } finally {
       setAddingEntry(false)
     }
-  }, [user, activeDate, db.notes, addNote, updateNote])
+  }, [user, activeDate, addNote, updateNote, journalTitleFor, formatTime])
 
   // §0 Fix: Completion Model & Save Fields Wrapper
   const handleSaveFields = useCallback(async (updates: Record<string, any>) => {
@@ -704,7 +737,7 @@ export function DailyLogPage() {
   }
 
   // --- Journal Helper with ConfirmDialog ---
-  const requestTemplate = (templateKey: keyof typeof JOURNAL_TEMPLATES) => {
+  const requestTemplate = (templateKey: JournalTemplateKey) => {
     haptic('light')
     if (!newEntryText.trim()) {
       applyTemplateImmediate(templateKey)
@@ -714,21 +747,31 @@ export function DailyLogPage() {
     setConfirmTemplateOpen(true)
   }
 
-  const applyTemplateImmediate = (templateKey: keyof typeof JOURNAL_TEMPLATES) => {
+  const applyTemplateImmediate = (templateKey: JournalTemplateKey) => {
     setSelectedTemplate(templateKey)
-    setNewEntryText(JOURNAL_TEMPLATES[templateKey])
+    // Generated template content follows the active locale; anything the
+    // user then edits is their own content and is never rewritten.
+    const contents: Record<JournalTemplateKey, string> = {
+      blank: '',
+      gratitude: t('daily.log.template_gratitude_content'),
+      weekly_review: t('daily.log.template_weekly_content'),
+      stress_log: t('daily.log.template_stress_content'),
+    }
+    setNewEntryText(contents[templateKey])
   }
 
   // ─── Energy Scale ───────────────────────────────────────────────────────────
   const renderLightningScale = (currentVal: number, onChange: (val: number) => void, readonly = false) => {
     return (
-      <div className="flex gap-2 sm:gap-3">
+      <div className="flex gap-2 sm:gap-3" role="radiogroup" aria-label={t('daily.log.energy')}>
         {[1, 2, 3, 4, 5].map(val => (
           <button
             key={val}
             disabled={readonly}
             type="button"
-            aria-label={`Energy level ${val} of 5`}
+            role="radio"
+            aria-checked={val === currentVal}
+            aria-label={t('daily.log.energy_level', { value: formatNumber(val) })}
             onClick={() => {
               haptic('light')
               onChange(val)
@@ -749,7 +792,7 @@ export function DailyLogPage() {
   // ─── Mood Scale — compact and overflow-proof across all screens ───────────
   const renderMoodScale = (currentVal: number, onChange: (val: number) => void, readonly = false) => {
     return (
-      <div className="flex justify-between gap-1 sm:gap-2 w-full">
+      <div className="flex justify-between gap-1 sm:gap-2 w-full" role="radiogroup" aria-label={t('daily.log.mood')}>
         {[1, 2, 3, 4, 5].map(val => {
           const MoodIcon = MOOD_ICONS[val - 1]
           const isSelected = currentVal === val
@@ -758,8 +801,10 @@ export function DailyLogPage() {
               key={val}
               disabled={readonly}
               type="button"
-              aria-label={`Mood: ${MOOD_LABELS[val - 1]}`}
-              title={MOOD_LABELS[val - 1]}
+              role="radio"
+              aria-checked={isSelected}
+              aria-label={t('daily.mood.label', { label: moodLabels[val - 1] })}
+              title={moodLabels[val - 1]}
               onClick={() => {
                 haptic('light')
                 onChange(val)
@@ -771,8 +816,8 @@ export function DailyLogPage() {
               } ${readonly ? 'cursor-default' : 'cursor-pointer active:scale-95'}`}
             >
               <MoodIcon size={20} className={`flex-shrink-0 ${isSelected ? 'text-info' : 'text-text-muted'}`} />
-              <span className={`text-[9px] sm:text-[10px] font-medium leading-none truncate max-w-full text-center px-0.5 ${isSelected ? 'text-info' : 'text-text-muted'}`}>
-                {MOOD_LABELS[val - 1]}
+              <span className={`text-xs sm:text-xs font-medium leading-tight break-words max-w-full text-center px-0.5 ${isSelected ? 'text-info' : 'text-text-muted'}`}>
+                {moodLabels[val - 1]}
               </span>
             </button>
           )
@@ -799,6 +844,14 @@ export function DailyLogPage() {
 
   const eveningUnlocked = isMorningComplete || isPastNoon || eveningUnlockedEarly
 
+  // Labels used inside task maps whose parameter shadows `t`.
+  const priorityLabel = t('daily.log.priority')
+  const setPriorityLabel = t('daily.log.set_priority')
+  const setPriorityForLabel = (title: string) => t('daily.log.set_priority_for', { title })
+  const removeFromPrioritiesLabel = t('daily.log.remove_from_priorities')
+  const markTaskCompleteLabel = t('daily.log.mark_task_complete')
+  const markTaskIncompleteLabel = t('daily.log.mark_task_incomplete')
+
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-16 relative">
       {/* Header */}
@@ -807,20 +860,20 @@ export function DailyLogPage() {
           <button
             onClick={() => navigate(`/day/${format(subDays(parseISO(activeDate + 'T12:00:00'), 1), 'yyyy-MM-dd')}`)}
             className="w-11 h-11 rounded-xl hover:bg-surface-2 text-text-secondary hover:text-text flex items-center justify-center transition-colors"
-            title="Previous day"
-            aria-label="Previous day"
+            title={t('daily.log.previous_day')}
+            aria-label={t('daily.log.previous_day')}
           >
             <ChevronLeft size={20} />
           </button>
           <h1 className="text-xl font-display font-bold text-text px-1">
-            {displayDate(activeDate, 'EEE, MMM d')}
+            {formatDate(activeDate + 'T12:00:00', { weekday: 'short', month: 'short', day: 'numeric' })}
           </h1>
           <button
             onClick={() => navigate(`/day/${format(addDays(parseISO(activeDate + 'T12:00:00'), 1), 'yyyy-MM-dd')}`)}
             disabled={isToday(parseISO(activeDate + 'T12:00:00'))}
             className="w-11 h-11 rounded-xl hover:bg-surface-2 text-text-secondary hover:text-text flex items-center justify-center transition-colors disabled:opacity-30 disabled:pointer-events-none"
-            title="Next day"
-            aria-label="Next day"
+            title={t('daily.log.next_day')}
+            aria-label={t('daily.log.next_day')}
           >
             <ChevronRight size={20} />
           </button>
@@ -833,20 +886,20 @@ export function DailyLogPage() {
             aria-live="polite"
           >
             <span className="w-2 h-2 rounded-full bg-success" />
-            <span className="text-xs font-medium text-success">Saved</span>
+            <span className="text-xs font-medium text-success">{t('common.saved')}</span>
           </div>
 
           {saveStatus === 'error' && (
             <span className="text-xs text-danger flex items-center gap-1" aria-live="polite">
-              <AlertTriangle size={13} /> Error saving
+              <AlertTriangle size={13} aria-hidden="true" /> {t('daily.log.error_saving')}
             </span>
           )}
 
           <button
             onClick={() => dateInputRef.current?.showPicker?.() ?? dateInputRef.current?.focus()}
             className="w-11 h-11 rounded-xl bg-surface-2 hover:bg-surface-3 border border-border/80 text-text-secondary hover:text-text flex items-center justify-center transition-colors shadow-xs"
-            title="Jump to date"
-            aria-label="Jump to date"
+            title={t('daily.log.jump_to_date')}
+            aria-label={t('daily.log.jump_to_date')}
           >
             <CalendarDays size={18} />
           </button>
@@ -856,7 +909,7 @@ export function DailyLogPage() {
             value={activeDate}
             onChange={e => { if (e.target.value) navigate(`/day/${e.target.value}`) }}
             className="sr-only"
-            aria-label="Jump to date"
+            aria-label={t('daily.log.jump_to_date')}
           />
         </div>
       </header>
@@ -874,7 +927,7 @@ export function DailyLogPage() {
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-                  {!isMorningComplete && !isEveningTime ? 'Morning Habit Loop' : 'Evening Review'}
+                  {!isMorningComplete && !isEveningTime ? t('daily.log.morning_habit_loop') : t('daily.log.evening_review')}
                 </span>
                 {currentStreak > 0 && (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-warning/15 text-warning border border-warning/30">
@@ -884,11 +937,11 @@ export function DailyLogPage() {
                 )}
               </div>
               <h2 className="text-lg font-display font-bold text-text">
-                {!isMorningComplete && !isEveningTime ? 'Start your morning with focus' : 'Close out your day intentionally'}
+                {!isMorningComplete && !isEveningTime ? t('daily.log.start_morning_focus') : t('daily.log.close_day')}
               </h2>
               {currentStreak >= 3 && (
                 <p className="text-xs text-text-secondary">
-                  {currentStreak} day streak · keep your momentum going
+                  {t('daily.log.streak_momentum', { count: currentStreak })}
                 </p>
               )}
             </div>
@@ -897,10 +950,10 @@ export function DailyLogPage() {
               {!isMorningComplete && !isEveningTime ? (
                 <button
                   onClick={() => startWizard('morning')}
-                  className="w-full sm:w-auto px-6 h-12 bg-amber-400 text-gray-900 rounded-xl font-semibold text-sm hover:bg-amber-300 active:scale-98 transition-all flex items-center justify-center gap-2.5 shadow-sm"
+                  className="w-full sm:w-auto px-6 min-h-12 py-2 bg-amber-400 text-gray-900 rounded-xl font-semibold text-sm hover:bg-amber-300 active:scale-98 transition-all flex items-center justify-center gap-2.5 shadow-sm"
                 >
                   <Play size={16} className="fill-gray-900" />
-                  <span>Start Morning Ritual</span>
+                  <span>{t('daily.log.start_morning_ritual')}</span>
                   {currentStreak > 0 && (
                     <span className="inline-flex items-center gap-0.5 text-xs font-bold pl-1 border-l border-gray-900/20">
                       <Flame size={13} className="fill-gray-900" /> {currentStreak}
@@ -910,10 +963,10 @@ export function DailyLogPage() {
               ) : (
                 <button
                   onClick={() => startWizard('evening')}
-                  className="w-full sm:w-auto px-6 h-12 bg-indigo-500 text-white rounded-xl font-semibold text-sm hover:bg-indigo-400 active:scale-98 transition-all flex items-center justify-center gap-2.5 shadow-sm"
+                  className="w-full sm:w-auto px-6 min-h-12 py-2 bg-indigo-500 text-white rounded-xl font-semibold text-sm hover:bg-indigo-400 active:scale-98 transition-all flex items-center justify-center gap-2.5 shadow-sm"
                 >
                   <Play size={16} className="fill-white" />
-                  <span>Start Evening Review</span>
+                  <span>{t('daily.log.start_evening_review')}</span>
                   {currentStreak > 0 && (
                     <span className="inline-flex items-center gap-0.5 text-xs font-bold pl-1 border-l border-white/20">
                       <Flame size={13} className="fill-white" /> {currentStreak}
@@ -931,17 +984,17 @@ export function DailyLogPage() {
               <CheckCircle2 size={22} />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-text">All rituals completed for today</h2>
+              <h2 className="text-sm font-semibold text-text">{t('daily.log.all_rituals_completed')}</h2>
               <p className="text-xs text-text-secondary mt-0.5">
-                Day Score: <strong className="text-text font-semibold">{dayScoreValue}/100</strong>
-                {currentStreak > 0 && ` · ${currentStreak} day streak maintained`}
+                <strong className="text-text font-semibold">{t('daily.log.day_score_value', { score: formatNumber(dayScoreValue) })}</strong>
+                {currentStreak > 0 && ` · ${t('daily.log.streak_maintained', { count: currentStreak })}`}
               </p>
             </div>
           </div>
           {currentStreak > 0 && (
             <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-warning/15 text-warning border border-warning/30 text-xs font-bold">
               <Flame size={14} className="fill-warning" />
-              <span>{currentStreak} Days</span>
+              <span>{t('daily.log.streak_days_badge', { count: currentStreak })}</span>
             </div>
           )}
         </section>
@@ -960,13 +1013,13 @@ export function DailyLogPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-text">Morning Ritual</h2>
-                    <span className="text-[11px] bg-success/15 border border-success/30 text-success px-2 py-0.5 rounded-full font-medium">
-                      Complete
+                    <h2 className="text-sm font-semibold text-text">{t('daily.log.morning_ritual')}</h2>
+                    <span className="text-xs bg-success/15 border border-success/30 text-success px-2 py-0.5 rounded-full font-medium">
+                      {t('daily.log.complete_badge')}
                     </span>
                   </div>
                   <p className="text-xs text-text-secondary truncate mt-0.5">
-                    {intention ? `Intention: "${intention}"` : `Energy level: ${energyAm}/5`}
+                    {intention ? t('daily.log.intention_value', { value: intention }) : t('daily.log.energy_value', { value: formatNumber(energyAm) })}
                   </p>
                 </div>
               </div>
@@ -974,14 +1027,15 @@ export function DailyLogPage() {
               <div className="flex items-center gap-2 flex-shrink-0">
                 <button
                   onClick={() => startWizard('morning')}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-surface-2 hover:bg-surface-3 border border-border text-text transition-colors flex items-center gap-1.5"
+                  className="px-3 py-1.5 min-h-11 text-xs font-semibold rounded-xl bg-surface-2 hover:bg-surface-3 border border-border text-text transition-colors flex items-center gap-1.5"
                 >
-                  <Edit2 size={13} /> Edit
+                  <Edit2 size={13} aria-hidden="true" /> {t('common.edit')}
                 </button>
                 <button
                   onClick={() => setMorningExpanded(!morningExpanded)}
-                  aria-label={morningExpanded ? "Collapse morning details" : "Expand morning details"}
-                  className="w-8 h-8 rounded-xl hover:bg-surface-2 text-text-muted hover:text-text flex items-center justify-center transition-colors"
+                  aria-expanded={morningExpanded}
+                  aria-label={morningExpanded ? t('daily.log.collapse_morning') : t('daily.log.expand_morning')}
+                  className="w-11 h-11 rounded-xl hover:bg-surface-2 text-text-muted hover:text-text flex items-center justify-center transition-colors"
                 >
                   <ChevronDown
                     size={16}
@@ -994,13 +1048,13 @@ export function DailyLogPage() {
             {morningExpanded && (
               <div className="mt-4 pt-4 border-t border-border/60 space-y-4 text-xs">
                 <div>
-                  <span className="text-text-secondary font-medium block mb-1.5">Energy</span>
+                  <span className="text-text-secondary font-medium block mb-1.5">{t('daily.log.energy')}</span>
                   {renderLightningScale(energyAm, () => {}, true)}
                 </div>
 
                 {morningJournal && (
                   <div>
-                    <span className="text-text-secondary font-medium block mb-1">Morning Journal</span>
+                    <span className="text-text-secondary font-medium block mb-1">{t('daily.log.morning_journal')}</span>
                     <p className="p-3 bg-surface-2 border border-border rounded-xl text-sm text-text font-normal line-clamp-3">
                       {morningJournal}
                     </p>
@@ -1009,7 +1063,7 @@ export function DailyLogPage() {
 
                 {intention && (
                   <div>
-                    <span className="text-text-secondary font-medium block mb-1">Intention</span>
+                    <span className="text-text-secondary font-medium block mb-1">{t('daily.log.intention')}</span>
                     <p className="p-3 bg-surface-2 border border-border rounded-xl text-sm text-text font-normal">
                       {intention}
                     </p>
@@ -1018,7 +1072,7 @@ export function DailyLogPage() {
 
                 {gratitude.some(g => g.trim()) && (
                   <div>
-                    <span className="text-text-secondary font-medium block mb-1.5">Grateful for</span>
+                    <span className="text-text-secondary font-medium block mb-1.5">{t('daily.log.grateful_for')}</span>
                     <ul className="space-y-2">
                       {gratitude.filter(g => g.trim()).map((g, idx) => (
                         <li key={idx} className="flex items-center gap-2 p-2 bg-surface-2 border border-border/80 rounded-xl text-text">
@@ -1032,14 +1086,14 @@ export function DailyLogPage() {
 
                 {priorities.length > 0 && (
                   <div>
-                    <span className="text-text-secondary font-medium block mb-1.5">Priorities</span>
+                    <span className="text-text-secondary font-medium block mb-1.5">{t('daily.log.priorities')}</span>
                     <ul className="space-y-2">
                       {priorities.map(t => (
                         <li key={t.id} className="flex items-center justify-between p-2.5 bg-surface-2 border border-border rounded-xl">
                           <span className={`truncate text-xs ${t.completed ? 'line-through text-text-muted' : 'text-text'}`}>
                             {t.title}
                           </span>
-                          <span className="text-[11px] text-warning font-medium">Priority</span>
+                          <span className="text-xs text-warning font-medium">{priorityLabel}</span>
                         </li>
                       ))}
                     </ul>
@@ -1055,13 +1109,13 @@ export function DailyLogPage() {
           >
             <div className="flex justify-between items-center pb-2 border-b border-border/50">
               <h2 className="text-base font-semibold text-text flex items-center gap-2">
-                <Sun size={18} className="text-warning" />
-                Morning Ritual
+                <Sun size={18} className="text-warning" aria-hidden="true" />
+                {t('daily.log.morning_ritual')}
               </h2>
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-text-secondary">Energy</label>
+              <span className="block text-xs font-medium text-text-secondary">{t('daily.log.energy')}</span>
               {renderLightningScale(energyAm, (val) => {
                 setEnergyAm(val)
                 handleSaveFields({ energy_am: val })
@@ -1069,8 +1123,9 @@ export function DailyLogPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-text-secondary">Intention</label>
+              <label htmlFor="daily-intention" className="block text-xs font-medium text-text-secondary">{t('daily.log.intention')}</label>
               <input
+                id="daily-intention"
                 type="text"
                 value={intention}
                 onChange={(e) => {
@@ -1078,13 +1133,13 @@ export function DailyLogPage() {
                   debouncedSave({ intent: e.target.value })
                 }}
                 onBlur={() => handleSaveFields({ intent: intention })}
-                placeholder="What matters most today?"
-                className="w-full bg-surface-2 border border-border focus:border-warning focus:ring-1 focus:ring-warning rounded-xl px-3.5 py-2.5 text-sm text-text focus:outline-none transition-all"
+                placeholder={t('daily.log.intention_placeholder')}
+                className="w-full bg-surface-2 border border-border focus:border-warning focus:ring-1 focus:ring-warning rounded-xl px-3.5 py-2.5 text-sm text-text transition-all"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-text-secondary">Grateful for</label>
+              <span className="block text-xs font-medium text-text-secondary">{t('daily.log.grateful_for')}</span>
               <div className="space-y-2">
                 {gratitude.map((g, idx) => (
                   <div key={idx} className="flex items-center gap-3 bg-surface-2 border border-border rounded-xl px-3.5 py-2 text-sm text-text">
@@ -1099,8 +1154,9 @@ export function DailyLogPage() {
                         debouncedSave({ gratitude: copy })
                       }}
                       onBlur={() => handleSaveFields({ gratitude })}
-                      placeholder="I'm grateful for..."
-                      className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 w-full placeholder-text-muted text-sm text-text"
+                      aria-label={t('daily.log.grateful_for')}
+                      placeholder={t('daily.log.gratitude_placeholder')}
+                      className="bg-transparent border-none p-0 focus:ring-0 w-full placeholder-text-muted text-sm text-text"
                     />
                   </div>
                 ))}
@@ -1108,10 +1164,10 @@ export function DailyLogPage() {
             </div>
 
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-text-secondary">Priorities</label>
+              <span className="block text-xs font-medium text-text-secondary">{t('daily.log.priorities')}</span>
               
               {priorities.length === 0 ? (
-                <p className="text-xs text-text-muted italic py-1">Nothing set yet — add one below.</p>
+                <p className="text-xs text-text-muted italic py-1">{t('daily.log.nothing_set_yet')}</p>
               ) : (
                 <ul className="space-y-2">
                   {priorities.map(t => (
@@ -1119,8 +1175,9 @@ export function DailyLogPage() {
                       <div className="flex items-center gap-3 min-w-0">
                         <button 
                           onClick={() => toggleTaskCompletion(t.id, t.completed)}
-                          aria-label={t.completed ? "Mark task incomplete" : "Mark task complete"}
-                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
+                          aria-pressed={t.completed}
+                          aria-label={t.completed ? markTaskIncompleteLabel : markTaskCompleteLabel}
+                          className={`min-w-11 min-h-11 -my-2 rounded-md border flex items-center justify-center transition-all ${
                             t.completed ? 'bg-success border-success text-bg' : 'border-border hover:border-success/50'
                           }`}
                         >
@@ -1132,10 +1189,10 @@ export function DailyLogPage() {
                       </div>
                       <button
                         onClick={() => toggleTaskPriority(t.id, t.priority)}
-                        aria-label="Remove from priorities"
+                        aria-label={removeFromPrioritiesLabel}
                         className="flex items-center gap-1 text-xs font-medium text-warning hover:underline"
                       >
-                        <Star size={12} className="fill-warning" /> Priority
+                        <Star size={12} className="fill-warning" aria-hidden="true" /> {priorityLabel}
                       </button>
                     </li>
                   ))}
@@ -1147,12 +1204,13 @@ export function DailyLogPage() {
                   type="text"
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="Add priority task..."
-                  className="flex-1 bg-surface-2 border border-border focus:border-warning rounded-xl px-3.5 py-2 text-xs text-text focus:outline-none"
+                  aria-label={t('daily.log.add_priority_task')}
+                  placeholder={t('daily.log.add_priority_placeholder')}
+                  className="flex-1 bg-surface-2 border border-border focus:border-warning rounded-xl px-3.5 py-2 text-xs text-text"
                 />
                 <button
                   type="submit"
-                  aria-label="Add priority task"
+                  aria-label={t('daily.log.add_priority_task')}
                   className="w-10 h-9 bg-warning text-bg rounded-xl hover:bg-warning/90 active:scale-95 transition-all flex items-center justify-center"
                 >
                   <Plus size={16} />
@@ -1161,17 +1219,17 @@ export function DailyLogPage() {
 
               {otherTasks.length > 0 && (
                 <div className="pt-2">
-                  <p className="text-xs font-medium text-text-secondary mb-2">Add from today's tasks</p>
+                  <p className="text-xs font-medium text-text-secondary mb-2">{t('daily.log.add_from_todays_tasks')}</p>
                   <div className="max-h-28 overflow-y-auto space-y-2 pr-2">
                     {otherTasks.map(t => (
                       <div key={t.id} className="flex items-center justify-between text-xs text-text-secondary bg-surface-2/60 px-3 py-2 rounded-xl border border-border/50">
                         <span className="truncate pr-2">{t.title}</span>
                         <button
                           onClick={() => toggleTaskPriority(t.id, t.priority)}
-                          aria-label={`Set priority for ${t.title}`}
+                          aria-label={setPriorityForLabel(t.title)}
                           className="flex items-center gap-1 text-xs font-medium text-accent hover:underline flex-shrink-0"
                         >
-                          <Star size={12} /> Set Priority
+                          <Star size={12} aria-hidden="true" /> {setPriorityLabel}
                         </button>
                       </div>
                     ))}
@@ -1184,9 +1242,9 @@ export function DailyLogPage() {
               <button
                 type="button"
                 onClick={() => startWizard('morning')}
-                className="w-full flex items-center justify-center gap-2 h-11 bg-amber-400 text-gray-900 rounded-xl font-semibold text-xs hover:bg-amber-300 active:scale-98 transition-all shadow-sm"
+                className="w-full flex items-center justify-center gap-2 min-h-11 py-2 bg-amber-400 text-gray-900 rounded-xl font-semibold text-xs hover:bg-amber-300 active:scale-98 transition-all shadow-sm"
               >
-                <Play size={14} className="fill-gray-900" /> Start Guided Wizard
+                <Play size={14} className="fill-gray-900" aria-hidden="true" /> {t('daily.log.start_guided_wizard')}
                 {currentStreak > 0 && (
                   <span className="inline-flex items-center gap-1 text-xs font-bold pl-2 border-l border-gray-900/20">
                     <Flame size={11} className="fill-gray-900" /> {currentStreak}
@@ -1202,13 +1260,13 @@ export function DailyLogPage() {
           <section className="bg-surface border border-border/60 rounded-2xl p-4 text-xs text-text-secondary flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <Moon size={16} className="text-text-muted" />
-              <span>Evening Review opens once morning ritual is completed or after 12:00.</span>
+              <span>{t('daily.log.evening_locked', { time: formatTime(new Date(new Date().setHours(12, 0, 0, 0))) })}</span>
             </div>
             <button
               onClick={() => setEveningUnlockedEarly(true)}
-              className="text-xs text-accent hover:underline font-medium flex-shrink-0"
+              className="text-xs text-accent hover:underline font-medium flex-shrink-0 min-h-11 inline-flex items-center"
             >
-              Open early
+              {t('daily.log.open_early')}
             </button>
           </section>
         ) : isEveningComplete ? (
@@ -1220,13 +1278,13 @@ export function DailyLogPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-text">Evening Review</h2>
-                    <span className="text-[11px] bg-success/15 border border-success/30 text-success px-2 py-0.5 rounded-full font-medium">
-                      Complete
+                    <h2 className="text-sm font-semibold text-text">{t('daily.log.evening_review')}</h2>
+                    <span className="text-xs bg-success/15 border border-success/30 text-success px-2 py-0.5 rounded-full font-medium">
+                      {t('daily.log.complete_badge')}
                     </span>
                   </div>
                   <p className="text-xs text-text-secondary truncate mt-0.5">
-                    {winOfDay ? `Win: "${winOfDay}"` : `Mood: ${MOOD_LABELS[mood - 1]} · Energy: ${energyPm}/5`}
+                    {winOfDay ? t('daily.log.win_value', { value: winOfDay }) : t('daily.log.mood_energy_value', { mood: moodLabels[mood - 1], energy: formatNumber(energyPm) })}
                   </p>
                 </div>
               </div>
@@ -1234,14 +1292,15 @@ export function DailyLogPage() {
               <div className="flex items-center gap-2 flex-shrink-0">
                 <button
                   onClick={() => startWizard('evening')}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-surface-2 hover:bg-surface-3 border border-border text-text transition-colors flex items-center gap-1.5"
+                  className="px-3 py-1.5 min-h-11 text-xs font-semibold rounded-xl bg-surface-2 hover:bg-surface-3 border border-border text-text transition-colors flex items-center gap-1.5"
                 >
-                  <Edit2 size={13} /> Edit
+                  <Edit2 size={13} aria-hidden="true" /> {t('common.edit')}
                 </button>
                 <button
                   onClick={() => setEveningExpanded(!eveningExpanded)}
-                  aria-label={eveningExpanded ? "Collapse evening details" : "Expand evening details"}
-                  className="w-8 h-8 rounded-xl hover:bg-surface-2 text-text-muted hover:text-text flex items-center justify-center transition-colors"
+                  aria-expanded={eveningExpanded}
+                  aria-label={eveningExpanded ? t('daily.log.collapse_evening') : t('daily.log.expand_evening')}
+                  className="w-11 h-11 rounded-xl hover:bg-surface-2 text-text-muted hover:text-text flex items-center justify-center transition-colors"
                 >
                   <ChevronDown
                     size={16}
@@ -1254,18 +1313,18 @@ export function DailyLogPage() {
             {eveningExpanded && (
               <div className="mt-4 pt-4 border-t border-border/60 space-y-4 text-xs">
                 <div>
-                  <span className="text-text-secondary font-medium block mb-1.5">Mood</span>
+                  <span className="text-text-secondary font-medium block mb-1.5">{t('daily.log.mood')}</span>
                   {renderMoodScale(mood, () => {}, true)}
                 </div>
 
                 <div>
-                  <span className="text-text-secondary font-medium block mb-1.5">Energy</span>
+                  <span className="text-text-secondary font-medium block mb-1.5">{t('daily.log.energy')}</span>
                   {renderLightningScale(energyPm, () => {}, true)}
                 </div>
 
                 {nightJournal && (
                   <div>
-                    <span className="text-text-secondary font-medium block mb-1">Night Journal</span>
+                    <span className="text-text-secondary font-medium block mb-1">{t('daily.log.night_journal')}</span>
                     <p className="p-3 bg-surface-2 border border-border rounded-xl text-sm text-text line-clamp-4">
                       {nightJournal}
                     </p>
@@ -1276,19 +1335,19 @@ export function DailyLogPage() {
                   <div className="space-y-2 pt-1">
                     {wentWell && (
                       <div>
-                        <span className="text-text-secondary font-medium block mb-1">What went well?</span>
+                        <span className="text-text-secondary font-medium block mb-1">{t('daily.log.went_well')}</span>
                         <p className="p-2.5 bg-surface-2/60 border border-border/80 rounded-xl text-text">{wentWell}</p>
                       </div>
                     )}
                     {doDifferently && (
                       <div>
-                        <span className="text-text-secondary font-medium block mb-1">What I'd do differently?</span>
+                        <span className="text-text-secondary font-medium block mb-1">{t('daily.log.do_differently')}</span>
                         <p className="p-2.5 bg-surface-2/60 border border-border/80 rounded-xl text-text">{doDifferently}</p>
                       </div>
                     )}
                     {tomorrowFocus && (
                       <div>
-                        <span className="text-text-secondary font-medium block mb-1">Tomorrow's Focus</span>
+                        <span className="text-text-secondary font-medium block mb-1">{t('daily.log.tomorrow_focus')}</span>
                         <p className="p-2.5 bg-surface-2/60 border border-border/80 rounded-xl text-text">{tomorrowFocus}</p>
                       </div>
                     )}
@@ -1304,13 +1363,13 @@ export function DailyLogPage() {
           >
             <div className="flex justify-between items-center pb-2 border-b border-border/50">
               <h2 className="text-base font-semibold text-text flex items-center gap-2">
-                <Moon size={18} className="text-info" />
-                Evening Review
+                <Moon size={18} className="text-info" aria-hidden="true" />
+                {t('daily.log.evening_review')}
               </h2>
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-text-secondary">Mood</label>
+              <span className="block text-xs font-medium text-text-secondary">{t('daily.log.mood')}</span>
               {renderMoodScale(mood, (val) => {
                 setMood(val)
                 handleSaveFields({ mood: val })
@@ -1318,7 +1377,7 @@ export function DailyLogPage() {
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-medium text-text-secondary">Energy</label>
+              <span className="block text-xs font-medium text-text-secondary">{t('daily.log.energy')}</span>
               {renderLightningScale(energyPm, (val) => {
                 setEnergyPm(val)
                 handleSaveFields({ energy_pm: val })
@@ -1327,17 +1386,18 @@ export function DailyLogPage() {
 
             <div className="space-y-2">
               <div className="flex justify-between items-center">
-                <label className="block text-xs font-medium text-text-secondary">Today's win</label>
+                <label htmlFor="daily-win" className="block text-xs font-medium text-text-secondary">{t('daily.log.todays_win')}</label>
                 <span className={`text-xs flex items-center gap-1 ${
                   winOfDay.length >= 260
                     ? 'text-warning font-medium'
                     : 'text-text-muted'
                 }`}>
                   {winOfDay.length >= 260 && <AlertTriangle size={11} />}
-                  {winOfDay.length} / 280
+                  {t('daily.log.char_count', { count: formatNumber(winOfDay.length), max: formatNumber(280) })}
                 </span>
               </div>
               <textarea
+                id="daily-win"
                 value={winOfDay}
                 maxLength={280}
                 onChange={(e) => {
@@ -1345,64 +1405,67 @@ export function DailyLogPage() {
                   debouncedSave({ win_of_day: e.target.value })
                 }}
                 onBlur={() => handleSaveFields({ win_of_day: winOfDay })}
-                placeholder="What was the highlight of your day?"
+                placeholder={t('daily.log.win_placeholder')}
                 rows={2}
-                className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2.5 text-sm text-text focus:outline-none transition-all resize-none"
+                className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2.5 text-sm text-text transition-all resize-none"
               />
             </div>
 
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-text-secondary mb-1">What went well?</label>
+                <label htmlFor="daily-went-well" className="block text-xs font-medium text-text-secondary mb-1">{t('daily.log.went_well')}</label>
                 <textarea
+                  id="daily-went-well"
                   value={wentWell}
                   onChange={(e) => {
                     setWentWell(e.target.value)
                     debouncedSave({ went_well: e.target.value })
                   }}
                   onBlur={() => handleSaveFields({ went_well: wentWell })}
-                  placeholder="Log achievements, good habits, or items that went smoothly..."
+                  placeholder={t('daily.log.went_well_placeholder')}
                   rows={2}
-                  className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2 text-xs text-text focus:outline-none transition-all resize-none"
+                  className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2 text-xs text-text transition-all resize-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-text-secondary mb-1">What I'd do differently?</label>
+                <label htmlFor="daily-do-differently" className="block text-xs font-medium text-text-secondary mb-1">{t('daily.log.do_differently')}</label>
                 <textarea
+                  id="daily-do-differently"
                   value={doDifferently}
                   onChange={(e) => {
                     setDoDifferently(e.target.value)
                     debouncedSave({ do_differently: e.target.value })
                   }}
                   onBlur={() => handleSaveFields({ do_differently: doDifferently })}
-                  placeholder="Log challenges or actions you'd improve next time..."
+                  placeholder={t('daily.log.do_differently_placeholder')}
                   rows={2}
-                  className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2 text-xs text-text focus:outline-none transition-all resize-none"
+                  className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2 text-xs text-text transition-all resize-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-text-secondary mb-1">Tomorrow's Focus</label>
+                <label htmlFor="daily-tomorrow-focus" className="block text-xs font-medium text-text-secondary mb-1">{t('daily.log.tomorrow_focus')}</label>
                 <textarea
+                  id="daily-tomorrow-focus"
                   value={tomorrowFocus}
                   onChange={(e) => {
                     setTomorrowFocus(e.target.value)
                     debouncedSave({ tomorrow_focus: e.target.value })
                   }}
                   onBlur={() => handleSaveFields({ tomorrow_focus: tomorrowFocus })}
-                  placeholder="What is tomorrow's key direction or top goal?"
+                  placeholder={t('daily.log.tomorrow_focus_placeholder')}
                   rows={2}
-                  className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2 text-xs text-text focus:outline-none transition-all resize-none"
+                  className="w-full bg-surface-2 border border-border focus:border-info rounded-xl px-3.5 py-2 text-xs text-text transition-all resize-none"
                 />
               </div>
             </div>
 
             <button
               onClick={() => startWizard('evening')}
-              className="w-full flex items-center justify-center gap-2 h-12 bg-indigo-500 text-white rounded-xl font-semibold text-sm hover:bg-indigo-400 active:scale-98 transition-all shadow-sm"
+              className="w-full flex items-center justify-center gap-2 min-h-12 py-2 bg-indigo-500 text-white rounded-xl font-semibold text-sm hover:bg-indigo-400 active:scale-98 transition-all shadow-sm"
             >
-              <Play size={16} className="fill-white" /> Start Evening Review
+              <Play size={16} className="fill-white" aria-hidden="true" /> {t('daily.log.start_evening_review')}
               {currentStreak > 0 && (
                 <span className="inline-flex items-center gap-1 text-xs font-bold pl-2 border-l border-white/20">
                   <Flame size={12} className="fill-white" /> {currentStreak}
@@ -1417,16 +1480,16 @@ export function DailyLogPage() {
       <section className="bg-surface border border-border rounded-2xl p-5 shadow-[var(--shadow-card)] space-y-4">
         <div className="flex justify-between items-center pb-2 border-b border-border/50 flex-wrap gap-2">
           <h2 className="text-base font-semibold text-text flex items-center gap-2">
-            <FileText size={18} className="text-text-secondary" />
-            Free Journal
+            <FileText size={18} className="text-text-secondary" aria-hidden="true" />
+            {t('daily.log.free_journal')}
           </h2>
           <button
             type="button"
             onClick={() => navigate('/notes?folder=Journal')}
-            className="text-xs font-semibold py-1.5 px-3 bg-surface-2 border border-border text-text-secondary rounded-xl hover:bg-surface-3 transition-colors flex items-center gap-1.5 flex-shrink-0"
-            title="Open Journal folder in Notes"
+            className="text-xs font-semibold py-1.5 px-3 min-h-11 bg-surface-2 border border-border text-text-secondary rounded-xl hover:bg-surface-3 transition-colors flex items-center gap-1.5 flex-shrink-0"
+            title={t('daily.log.open_journal_folder')}
           >
-            <ExternalLink size={12} /> Notes
+            <ExternalLink size={12} aria-hidden="true" /> {t('daily.log.notes_button')}
           </button>
         </div>
 
@@ -1435,8 +1498,8 @@ export function DailyLogPage() {
           <div className="flex items-center gap-3 p-3 bg-surface-2/60 border border-border/50 rounded-xl text-xs text-text-secondary">
             <BarChart2 size={14} className="text-accent flex-shrink-0" />
             <span>
-              <strong className="text-text">{monthlyJournalStats.total}</strong> journal {monthlyJournalStats.total === 1 ? 'entry' : 'entries'} this month
-              {monthlyJournalStats.avgWords > 0 && ` · avg ${monthlyJournalStats.avgWords} words`}
+              {t('daily.log.monthly_stats', { count: monthlyJournalStats.total })}
+              {monthlyJournalStats.avgWords > 0 && ` · ${t('daily.log.monthly_avg_words', { count: monthlyJournalStats.avgWords })}`}
             </span>
           </div>
         )}
@@ -1446,15 +1509,15 @@ export function DailyLogPage() {
           <div className="flex items-start gap-3 p-3 bg-accent/5 border border-accent/20 rounded-xl">
             <Sparkles size={14} className="text-accent flex-shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-accent mb-0.5">This day last year</p>
+              <p className="text-xs font-semibold text-accent mb-0.5">{t('daily.log.this_day_last_year')}</p>
               <p className="text-xs text-text-secondary line-clamp-2">
-                {(thisTimeLasYear as any).content?.replace(/##.*\n?/g, '').replace(/[#*`]/g, '').trim().slice(0, 120) || 'You wrote in your journal.'}
+                {(thisTimeLasYear as any).content?.replace(/##.*\n?/g, '').replace(/[#*`]/g, '').trim().slice(0, 120) || t('daily.log.you_wrote_journal')}
               </p>
               <button
                 onClick={() => navigate(`/notes?highlight=${(thisTimeLasYear as any).id}`)}
-                className="text-xs text-accent hover:underline mt-1 inline-flex items-center gap-1"
+                className="text-xs text-accent hover:underline mt-1 inline-flex items-center gap-1 min-h-11"
               >
-                Read it <ExternalLink size={10} />
+                {t('daily.log.read_it')} <ExternalLink size={10} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -1465,28 +1528,30 @@ export function DailyLogPage() {
             sections, rather than replacing anything. */}
         <div className="space-y-2">
           <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none -mx-1 px-1">
-            {TEMPLATE_OPTIONS.map(({ key, label, icon: Icon }) => (
+            {TEMPLATE_OPTIONS.map(({ key, labelKey, icon: Icon }) => (
               <button
                 key={key}
                 onClick={() => requestTemplate(key)}
-                className={`flex-shrink-0 px-3.5 py-1.5 text-xs font-medium rounded-full border flex items-center gap-1.5 transition-all ${
+                aria-pressed={selectedTemplate === key}
+                className={`flex-shrink-0 px-3.5 py-1.5 min-h-11 text-xs font-medium rounded-full border flex items-center gap-1.5 transition-all ${
                   selectedTemplate === key
                     ? 'bg-text/10 border-text/40 text-text font-semibold'
                     : 'bg-surface-2 border-border text-text-secondary hover:text-text hover:border-text-secondary'
                 }`}
               >
-                <Icon size={13} />
-                <span>{label}</span>
+                <Icon size={13} aria-hidden="true" />
+                <span>{t(labelKey)}</span>
               </button>
             ))}
           </div>
 
           <textarea
+            aria-label={t('daily.log.free_journal')}
             value={newEntryText}
             onChange={(e) => setNewEntryText(e.target.value)}
-            placeholder="Add a moment from your day… (supports markdown, #hashtags auto-tag)"
+            placeholder={t('daily.log.new_entry_placeholder')}
             rows={3}
-            className="w-full bg-surface-2 border border-border focus:border-border-hover rounded-xl px-4 py-3 text-sm text-text focus:outline-none transition-all resize-none"
+            className="w-full bg-surface-2 border border-border focus:border-border-hover rounded-xl px-4 py-3 text-sm text-text transition-all resize-none"
           />
 
           <div className="flex justify-end">
@@ -1494,10 +1559,10 @@ export function DailyLogPage() {
               type="button"
               onClick={() => handleAddJournalEntry(newEntryText)}
               disabled={!newEntryText.trim() || addingEntry}
-              className="px-4 py-2 bg-text text-bg text-xs font-semibold rounded-xl hover:opacity-90 active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2"
+              className="px-4 py-2 min-h-11 bg-text text-bg text-xs font-semibold rounded-xl hover:opacity-90 active:scale-95 transition-all disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2"
             >
               <Plus size={14} />
-              {addingEntry ? 'Adding…' : `Add entry · ${format(new Date(), 'h:mm a')}`}
+              {addingEntry ? t('daily.log.adding') : t('daily.log.add_entry_at', { time: formatTime(new Date()) })}
             </button>
           </div>
         </div>
@@ -1507,14 +1572,14 @@ export function DailyLogPage() {
             Evening via their rituals above; edit the full raw note in Notes. */}
         {journalNoteForDate?.content ? (
           <div className="pt-2 border-t border-border/50">
-            <p className="text-xs font-medium text-text-secondary mb-2">Today's journal</p>
+            <p className="text-xs font-medium text-text-secondary mb-2">{t('daily.log.todays_journal')}</p>
             <div className="prose prose-invert max-w-none text-sm text-text bg-surface-2/50 border border-border rounded-xl p-4 prose-h2:text-sm prose-h2:mt-3 prose-h2:mb-1 prose-h3:text-xs prose-h3:text-accent prose-h3:mt-3 prose-h3:mb-1 prose-p:my-1">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{journalNoteForDate.content as string}</ReactMarkdown>
             </div>
           </div>
         ) : (
           <p className="text-xs text-text-muted italic text-center py-4">
-            Nothing written yet today — add a moment above, or start your morning ritual.
+            {t('daily.log.nothing_written')}
           </p>
         )}
       </section>
@@ -1522,8 +1587,8 @@ export function DailyLogPage() {
       {/* DAY SCORE */}
       <section className="p-5 bg-surface border border-border rounded-2xl shadow-[var(--shadow-card)] space-y-4">
         <h3 className="text-sm font-semibold text-text-secondary flex items-center gap-2">
-          <Award size={16} className="text-text-muted" />
-          Day Score
+          <Award size={16} className="text-text-muted" aria-hidden="true" />
+          {t('daily.log.day_score')}
         </h3>
 
         <div className="flex flex-col sm:flex-row items-center gap-6">
@@ -1543,30 +1608,30 @@ export function DailyLogPage() {
               />
             </svg>
             <div className="absolute text-center">
-              <span className="text-2xl font-display font-bold text-text tabular-nums">{dayScoreValue}</span>
-              <span className="text-[10px] block text-text-muted">/ 100</span>
+              <span className="text-2xl font-display font-bold text-text tabular-nums">{formatNumber(dayScoreValue)}</span>
+              <span className="text-xs block text-text-muted">{t('daily.history.out_of_100')}</span>
             </div>
           </div>
 
           <div className="flex-1 space-y-2.5 text-xs w-full">
             <div className="flex justify-between items-center">
-              <span className="text-text-muted">Task Completion</span>
+              <span className="text-text-muted">{t('daily.log.task_completion')}</span>
               <span className="font-semibold text-text">
                 {(() => {
                   const nonSkipped = tasks.filter(t => !t.skipped)
                   if (nonSkipped.length === 0) return '—'
-                  return `${Math.round((tasks.filter(t => t.completed).length / nonSkipped.length) * 100)}%`
+                  return formatPercent(tasks.filter(task => task.completed).length / nonSkipped.length)
                 })()}
               </span>
             </div>
             <div className="h-px bg-border/40" />
             <div className="flex justify-between items-center">
-              <span className="text-text-muted">Mood</span>
-              <span className="font-semibold text-text">{record?.mood ? `${(record.mood - 1) * 25}/100` : '—'}</span>
+              <span className="text-text-muted">{t('daily.log.mood')}</span>
+              <span className="font-semibold text-text">{record?.mood ? t('daily.log.score_out_of_100', { score: formatNumber((record.mood - 1) * 25) }) : '—'}</span>
             </div>
             <div className="h-px bg-border/40" />
             <div className="flex justify-between items-center">
-              <span className="text-text-muted">Energy</span>
+              <span className="text-text-muted">{t('daily.log.energy')}</span>
               <span className="font-semibold text-text">
                 {(() => {
                   let avg = 3
@@ -1577,7 +1642,7 @@ export function DailyLogPage() {
                   } else if (record?.energy_pm != null) {
                     avg = record.energy_pm ?? 3
                   }
-                  return `${Math.round((avg - 1) * 25)}/100`
+                  return t('daily.log.score_out_of_100', { score: formatNumber(Math.round((avg - 1) * 25)) })
                 })()}
               </span>
             </div>
@@ -1589,9 +1654,9 @@ export function DailyLogPage() {
       <ConfirmDialog
         open={confirmTemplateOpen}
         onOpenChange={setConfirmTemplateOpen}
-        title="Replace draft entry?"
-        description="This swaps in the template and clears what you've started typing below."
-        confirmLabel="Replace draft"
+        title={t('daily.log.replace_draft_title')}
+        description={t('daily.log.replace_draft_description')}
+        confirmLabel={t('daily.log.replace_draft_confirm')}
         variant="danger"
         onConfirm={() => {
           if (pendingTemplateKey) {
@@ -1644,9 +1709,9 @@ export function DailyLogPage() {
                   <Check size={32} strokeWidth={3} />
                 </div>
                 <h3 className="text-xl font-display font-bold text-white">
-                  {isMorning ? 'Morning Ritual complete' : 'Evening Review complete'}
+                  {isMorning ? t('daily.log.morning_complete_title') : t('daily.log.evening_complete_title')}
                 </h3>
-                <p className="text-white/70 text-xs mt-1">Great job investing in your day.</p>
+                <p className="text-white/70 text-xs mt-1">{t('daily.log.celebration_subtitle')}</p>
               </div>
             )}
 
@@ -1654,7 +1719,7 @@ export function DailyLogPage() {
             <div className="relative flex items-center justify-between px-5 pt-safe pt-4 pb-3">
               <button
                 onClick={() => setSearchParams({})}
-                aria-label="Close wizard"
+                aria-label={t('daily.log.close_wizard')}
                 className="w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
               >
                 <X size={18} className="text-white" />
@@ -1675,13 +1740,13 @@ export function DailyLogPage() {
                     className="transition-all duration-500"
                   />
                 </svg>
-                <span className="absolute text-xs font-bold text-white">{wizardStep}/{totalSteps}</span>
+                <span className="absolute text-xs font-bold text-white">{t('daily.log.wizard_progress', { step: formatNumber(wizardStep), total: formatNumber(totalSteps) })}</span>
               </div>
 
               <div className={`flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 backdrop-blur-sm border ${accentBorder}`}>
                 {isMorning ? <Sun size={14} className={accentLight} /> : <Moon size={14} className={accentLight} />}
                 <span className={`text-xs font-semibold ${accentLight}`}>
-                  {isMorning ? 'Morning' : 'Evening'}
+                  {isMorning ? t('daily.log.morning_short') : t('daily.log.evening_short')}
                 </span>
               </div>
             </div>
@@ -1704,22 +1769,22 @@ export function DailyLogPage() {
                 {isMorning && wizardStep === 1 && (
                   <div className="space-y-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-amber-300/70 text-xs font-medium mb-1">Step 1 · Energy Check</p>
-                      <h2 className="text-2xl font-display font-bold text-white">How's your morning energy?</h2>
-                      <p className="text-white/60 text-xs mt-1">Rate how energized you feel right now.</p>
+                      <p className="text-amber-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(1), name: t('daily.log.step_energy_check') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.morning_energy_question')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.morning_energy_hint')}</p>
                     </div>
                     <div className="flex justify-center gap-3 py-2">
                       {renderLightningScale(energyAm, setEnergyAm)}
                     </div>
                     {carryOverRunning && (
                       <p className="text-xs text-amber-300/70 text-center flex items-center justify-center gap-2 animate-pulse">
-                        <Zap size={12} /> Checking yesterday's tasks…
+                        <Zap size={12} aria-hidden="true" /> {t('daily.log.checking_yesterday')}
                       </p>
                     )}
                     {carryOverCount !== null && carryOverCount > 0 && (
                       <div className="bg-white/5 border border-amber-400/20 rounded-xl p-3 text-center">
                         <p className="text-xs text-amber-300 flex items-center justify-center gap-2">
-                          <Zap size={12} className="fill-amber-400" /> Carried over {carryOverCount} task{carryOverCount !== 1 ? 's' : ''} from yesterday
+                          <Zap size={12} className="fill-amber-400" aria-hidden="true" /> {t('daily.log.carried_over', { count: carryOverCount })}
                         </p>
                       </div>
                     )}
@@ -1730,9 +1795,9 @@ export function DailyLogPage() {
                 {isMorning && wizardStep === 2 && (
                   <div className="space-y-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-amber-300/70 text-xs font-medium mb-1">Step 2 · Morning Journal</p>
-                      <h2 className="text-2xl font-display font-bold text-white">How are you feeling?</h2>
-                      <p className="text-white/60 text-xs mt-1">Free write — no structure needed. Just express yourself.</p>
+                      <p className="text-amber-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(2), name: t('daily.log.step_morning_journal') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.feeling_question')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.free_write_hint')}</p>
                     </div>
 
                     {/* This Day Last Year callout */}
@@ -1740,7 +1805,7 @@ export function DailyLogPage() {
                       <div className="flex items-start gap-2.5 p-3 rounded-xl bg-white/5 border border-amber-400/20">
                         <Sparkles size={13} className="text-amber-300 flex-shrink-0 mt-0.5" />
                         <div>
-                          <p className="text-xs font-semibold text-amber-300 mb-0.5">This day last year you wrote:</p>
+                          <p className="text-xs font-semibold text-amber-300 mb-0.5">{t('daily.log.this_day_last_year_wrote')}</p>
                           <p className="text-xs text-white/60 line-clamp-2">
                             {(thisTimeLasYear as any).content?.replace(/##.*\n?/g, '').replace(/[#*`]/g, '').trim().slice(0, 100)}…
                           </p>
@@ -1753,7 +1818,8 @@ export function DailyLogPage() {
                         autoFocus
                         value={morningJournal}
                         onChange={e => setMorningJournal(e.target.value)}
-                        placeholder="Write freely… What's on your mind this morning? How do you feel? What are you looking forward to?"
+                        aria-label={t('daily.log.morning_journal')}
+                        placeholder={t('daily.log.morning_journal_placeholder')}
                         rows={8}
                         className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-4 py-3 text-white placeholder-white/40 text-sm outline-none resize-none transition-colors`}
                       />
@@ -1762,19 +1828,21 @@ export function DailyLogPage() {
                         <button
                           type="button"
                           onClick={morningVoice.isListening ? morningVoice.stop : morningVoice.start}
-                          className={`absolute bottom-3 right-3 w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
+                          className={`absolute bottom-3 right-3 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${
                             morningVoice.isListening
                               ? 'bg-red-500 text-white animate-pulse'
                               : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
                           }`}
-                          title={morningVoice.isListening ? 'Stop dictation' : 'Dictate'}
+                          title={morningVoice.isListening ? t('daily.log.stop_dictation') : t('daily.log.dictate')}
+                          aria-label={morningVoice.isListening ? t('daily.log.stop_dictation') : t('daily.log.dictate')}
+                          aria-pressed={morningVoice.isListening}
                         >
                           {morningVoice.isListening ? <MicOff size={15} /> : <Mic size={15} />}
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-white/40 flex items-center gap-1">
-                      <Hash size={10} /> Use #hashtags to auto-tag this note
+                    <p className="text-xs text-white/40 flex items-center gap-1">
+                      <Hash size={10} aria-hidden="true" /> {t('daily.log.hashtag_hint')}
                     </p>
                   </div>
                 )}
@@ -1783,16 +1851,16 @@ export function DailyLogPage() {
                 {isMorning && wizardStep === 3 && (
                   <div className="space-y-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-amber-300/70 text-xs font-medium mb-1">Step 3 · Intention</p>
-                      <h2 className="text-2xl font-display font-bold text-white">Set your intention</h2>
-                      <p className="text-white/60 text-xs mt-1">What matters most today?</p>
+                      <p className="text-amber-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(3), name: t('daily.log.step_intention') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.set_intention')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.intention_placeholder')}</p>
                     </div>
                     <input
                       autoFocus
                       type="text"
                       value={intention}
                       onChange={e => setIntention(e.target.value)}
-                      placeholder="What matters most today?"
+                      placeholder={t('daily.log.intention_placeholder')}
                       className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} focus:ring-0 rounded-xl px-4 py-3.5 text-white placeholder-white/40 text-sm outline-none backdrop-blur-sm transition-colors`}
                     />
                   </div>
@@ -1802,9 +1870,9 @@ export function DailyLogPage() {
                 {isMorning && wizardStep === 4 && (
                   <div className="space-y-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-amber-300/70 text-xs font-medium mb-1">Step 4 · Gratitude</p>
-                      <h2 className="text-2xl font-display font-bold text-white">Grateful for</h2>
-                      <p className="text-white/60 text-xs mt-1">3 things you're genuinely grateful for.</p>
+                      <p className="text-amber-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(4), name: t('daily.log.step_gratitude') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.grateful_for')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.gratitude_hint')}</p>
                     </div>
                     <div className="space-y-3">
                       {gratitude.map((g, idx) => (
@@ -1814,7 +1882,8 @@ export function DailyLogPage() {
                             type="text"
                             value={g}
                             onChange={e => { const c = [...gratitude]; c[idx] = e.target.value; setGratitude(c) }}
-                            placeholder="I'm grateful for..."
+                            aria-label={t('daily.log.grateful_for')}
+                            placeholder={t('daily.log.gratitude_placeholder')}
                             className={`flex-1 bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-3.5 py-3 text-white placeholder-white/40 text-sm outline-none transition-colors`}
                           />
                         </div>
@@ -1827,9 +1896,9 @@ export function DailyLogPage() {
                 {isMorning && wizardStep === 5 && (
                   <div className="space-y-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-amber-300/70 text-xs font-medium mb-1">Step 5 · Priorities</p>
-                      <h2 className="text-2xl font-display font-bold text-white">Today's Priorities</h2>
-                      <p className="text-white/60 text-xs mt-1">Your top tasks to focus on today.</p>
+                      <p className="text-amber-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(5), name: t('daily.log.step_priorities') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.todays_priorities')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.priorities_hint')}</p>
                     </div>
                     <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                       {priorities.map(t => (
@@ -1839,7 +1908,7 @@ export function DailyLogPage() {
                         </div>
                       ))}
                       {priorities.length === 0 && (
-                        <p className="text-white/40 text-xs italic text-center py-2">Nothing set yet — add one below.</p>
+                        <p className="text-white/40 text-xs italic text-center py-2">{t('daily.log.nothing_set_yet')}</p>
                       )}
                     </div>
                     <form onSubmit={handleAddPriorityTask} className="flex gap-2">
@@ -1847,10 +1916,11 @@ export function DailyLogPage() {
                         type="text"
                         value={newTaskTitle}
                         onChange={e => setNewTaskTitle(e.target.value)}
-                        placeholder="Add priority task…"
+                        aria-label={t('daily.log.add_priority_task')}
+                        placeholder={t('daily.log.add_priority_placeholder_short')}
                         className={`flex-1 bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-3.5 py-2.5 text-white placeholder-white/40 text-sm outline-none`}
                       />
-                      <button type="submit" aria-label="Add task" className={`w-11 h-10 ${accentBg} text-gray-900 rounded-xl font-bold hover:opacity-90 transition-opacity flex items-center justify-center`}>
+                      <button type="submit" aria-label={t('daily.log.add_task')} className={`w-11 h-10 ${accentBg} text-gray-900 rounded-xl font-bold hover:opacity-90 transition-opacity flex items-center justify-center`}>
                         <Plus size={16} />
                       </button>
                     </form>
@@ -1863,9 +1933,9 @@ export function DailyLogPage() {
                 {!isMorning && wizardStep === 1 && (
                   <div className="space-y-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-blue-300/70 text-xs font-medium mb-1">Step 1 · Mood Check</p>
-                      <h2 className="text-2xl font-display font-bold text-white">How was your day?</h2>
-                      <p className="text-white/60 text-xs mt-1">Take a moment to check in with your mood.</p>
+                      <p className="text-blue-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(1), name: t('daily.log.step_mood_check') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.mood_question')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.mood_hint')}</p>
                     </div>
                     {renderMoodScale(mood, setMood)}
                   </div>
@@ -1875,9 +1945,9 @@ export function DailyLogPage() {
                 {!isMorning && wizardStep === 2 && (
                   <div className="space-y-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-blue-300/70 text-xs font-medium mb-1">Step 2 · Energy</p>
-                      <h2 className="text-2xl font-display font-bold text-white">Evening Energy</h2>
-                      <p className="text-white/60 text-xs mt-1">How's your physical and mental energy right now?</p>
+                      <p className="text-blue-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(2), name: t('daily.log.step_energy') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.evening_energy')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.evening_energy_question')}</p>
                     </div>
                     <div className="flex justify-center py-2">
                       {renderLightningScale(energyPm, setEnergyPm)}
@@ -1890,15 +1960,17 @@ export function DailyLogPage() {
                   <div className="space-y-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div className="flex items-start justify-between">
                       <div>
-                        <p className="text-blue-300/70 text-xs font-medium mb-1">Step 3 · Night Journal</p>
-                        <h2 className="text-2xl font-display font-bold text-white">Reflect on your day</h2>
-                        <p className="text-white/60 text-xs mt-1">Free write or use the preset sections below.</p>
+                        <p className="text-blue-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(3), name: t('daily.log.step_night_journal') })}</p>
+                        <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.reflect_day')}</h2>
+                        <p className="text-white/60 text-xs mt-1">{t('daily.log.night_journal_hint')}</p>
                       </div>
                       <button
                         type="button"
                         onClick={() => setShowNightSectionConfig(v => !v)}
-                        className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white/60 hover:text-white flex items-center justify-center transition-colors flex-shrink-0 mt-1"
-                        title="Configure sections"
+                        className="w-11 h-11 rounded-lg bg-white/10 hover:bg-white/20 text-white/60 hover:text-white flex items-center justify-center transition-colors flex-shrink-0 mt-1"
+                        title={t('daily.log.configure_sections')}
+                        aria-label={t('daily.log.configure_sections')}
+                        aria-expanded={showNightSectionConfig}
                       >
                         <Settings2 size={14} />
                       </button>
@@ -1907,13 +1979,15 @@ export function DailyLogPage() {
                     {/* Section configurator */}
                     {showNightSectionConfig && (
                       <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-3">
-                        <p className="text-xs font-semibold text-white/70">Preset Sections</p>
+                        <p className="text-xs font-semibold text-white/70">{t('daily.log.preset_sections')}</p>
                         {nightSections.map(section => (
                           <div key={section} className="flex items-center gap-3">
                             <button
                               type="button"
+                              aria-pressed={nightSectionsEnabled[section] !== false}
+                              aria-label={nightSectionLabel(section)}
                               onClick={() => setNightSectionsEnabled(prev => ({ ...prev, [section]: prev[section] === false ? true : false }))}
-                              className={`w-5 h-5 rounded border flex items-center justify-center flex-shrink-0 transition-all ${
+                              className={`min-w-11 min-h-11 -my-2 rounded border flex items-center justify-center flex-shrink-0 transition-all ${
                                 nightSectionsEnabled[section] === false
                                   ? 'bg-transparent border-white/30'
                                   : 'bg-blue-400 border-blue-400 text-gray-900'
@@ -1921,10 +1995,10 @@ export function DailyLogPage() {
                             >
                               {nightSectionsEnabled[section] !== false && <Check size={12} strokeWidth={3} />}
                             </button>
-                            <span className="text-xs text-white/80 flex-1">{section}</span>
+                            <span className="text-xs text-white/80 flex-1">{nightSectionLabel(section)}</span>
                           </div>
                         ))}
-                        <p className="text-[10px] text-white/40">Enabled sections appear as headers in your journal.</p>
+                        <p className="text-xs text-white/40">{t('daily.log.preset_sections_hint')}</p>
                       </div>
                     )}
 
@@ -1933,7 +2007,8 @@ export function DailyLogPage() {
                         autoFocus
                         value={nightJournal}
                         onChange={e => setNightJournal(e.target.value)}
-                        placeholder="How did today go? What's on your mind as you wind down?"
+                        aria-label={t('daily.log.night_journal')}
+                        placeholder={t('daily.log.night_journal_placeholder')}
                         rows={10}
                         className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-4 py-3 text-white placeholder-white/40 text-sm outline-none resize-none transition-colors`}
                       />
@@ -1941,19 +2016,21 @@ export function DailyLogPage() {
                         <button
                           type="button"
                           onClick={nightVoice.isListening ? nightVoice.stop : nightVoice.start}
-                          className={`absolute bottom-3 right-3 w-9 h-9 rounded-xl flex items-center justify-center transition-all ${
+                          className={`absolute bottom-3 right-3 w-11 h-11 rounded-xl flex items-center justify-center transition-all ${
                             nightVoice.isListening
                               ? 'bg-red-500 text-white animate-pulse'
                               : 'bg-white/10 text-white/60 hover:bg-white/20 hover:text-white'
                           }`}
-                          title={nightVoice.isListening ? 'Stop dictation' : 'Dictate'}
+                          title={nightVoice.isListening ? t('daily.log.stop_dictation') : t('daily.log.dictate')}
+                          aria-label={nightVoice.isListening ? t('daily.log.stop_dictation') : t('daily.log.dictate')}
+                          aria-pressed={nightVoice.isListening}
                         >
                           {nightVoice.isListening ? <MicOff size={15} /> : <Mic size={15} />}
                         </button>
                       )}
                     </div>
-                    <p className="text-[11px] text-white/40 flex items-center gap-1">
-                      <Hash size={10} /> Use #hashtags to auto-tag this note
+                    <p className="text-xs text-white/40 flex items-center gap-1">
+                      <Hash size={10} aria-hidden="true" /> {t('daily.log.hashtag_hint')}
                     </p>
                   </div>
                 )}
@@ -1962,27 +2039,27 @@ export function DailyLogPage() {
                 {!isMorning && wizardStep === 4 && (
                   <div className="space-y-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div>
-                      <p className="text-blue-300/70 text-xs font-medium mb-1">Step 4 · Reflection</p>
-                      <h2 className="text-2xl font-display font-bold text-white">Structured Reflection</h2>
-                      <p className="text-white/60 text-xs mt-1">Brief review before you close out the day.</p>
+                      <p className="text-blue-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(4), name: t('daily.log.step_reflection') })}</p>
+                      <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.structured_reflection')}</h2>
+                      <p className="text-white/60 text-xs mt-1">{t('daily.log.reflection_hint')}</p>
                     </div>
                     <div className="space-y-3">
                       <div>
-                        <label className="block text-xs text-white/70 font-medium mb-1">What went well?</label>
-                        <textarea value={wentWell} onChange={e => setWentWell(e.target.value)}
-                          placeholder="Wins, good habits, smooth moments…" rows={2}
+                        <label htmlFor="wizard-went-well" className="block text-xs text-white/70 font-medium mb-1">{t('daily.log.went_well')}</label>
+                        <textarea id="wizard-went-well" value={wentWell} onChange={e => setWentWell(e.target.value)}
+                          placeholder={t('daily.log.went_well_placeholder_short')} rows={2}
                           className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-3.5 py-2 text-white placeholder-white/40 text-xs outline-none resize-none transition-colors`} />
                       </div>
                       <div>
-                        <label className="block text-xs text-white/70 font-medium mb-1">What I'd do differently?</label>
-                        <textarea value={doDifferently} onChange={e => setDoDifferently(e.target.value)}
-                          placeholder="Challenges, errors to improve…" rows={2}
+                        <label htmlFor="wizard-do-differently" className="block text-xs text-white/70 font-medium mb-1">{t('daily.log.do_differently')}</label>
+                        <textarea id="wizard-do-differently" value={doDifferently} onChange={e => setDoDifferently(e.target.value)}
+                          placeholder={t('daily.log.do_differently_placeholder_short')} rows={2}
                           className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-3.5 py-2 text-white placeholder-white/40 text-xs outline-none resize-none transition-colors`} />
                       </div>
                       <div>
-                        <label className="block text-xs text-white/70 font-medium mb-1">Tomorrow's Focus</label>
-                        <textarea value={tomorrowFocus} onChange={e => setTomorrowFocus(e.target.value)}
-                          placeholder="What's your key direction tomorrow?" rows={2}
+                        <label htmlFor="wizard-tomorrow-focus" className="block text-xs text-white/70 font-medium mb-1">{t('daily.log.tomorrow_focus')}</label>
+                        <textarea id="wizard-tomorrow-focus" value={tomorrowFocus} onChange={e => setTomorrowFocus(e.target.value)}
+                          placeholder={t('daily.log.tomorrow_focus_placeholder_short')} rows={2}
                           className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-3.5 py-2 text-white placeholder-white/40 text-xs outline-none resize-none transition-colors`} />
                       </div>
                     </div>
@@ -1994,23 +2071,24 @@ export function DailyLogPage() {
                   <div className="space-y-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 duration-300">
                     <div className="flex justify-between items-start">
                       <div>
-                        <p className="text-blue-300/70 text-xs font-medium mb-1">Step 5 · Your biggest win</p>
-                        <h2 className="text-2xl font-display font-bold text-white">Biggest win today?</h2>
+                        <p className="text-blue-300/70 text-xs font-medium mb-1">{t('daily.log.step_label', { step: formatNumber(5), name: t('daily.log.step_biggest_win') })}</p>
+                        <h2 className="text-2xl font-display font-bold text-white">{t('daily.log.biggest_win_question')}</h2>
                       </div>
                       <span className={`text-xs font-semibold mt-1 flex items-center gap-1 ${
                         winOfDay.length >= 260 ? 'text-amber-300 font-bold' : 'text-white/40'
                       }`}>
                         {winOfDay.length >= 260 && <AlertTriangle size={11} />}
-                        {winOfDay.length}/280
+                        {t('daily.log.char_count', { count: formatNumber(winOfDay.length), max: formatNumber(280) })}
                       </span>
                     </div>
-                    <p className="text-white/60 text-xs -mt-3">What was the highlight of your day?</p>
+                    <p className="text-white/60 text-xs -mt-3">{t('daily.log.win_placeholder')}</p>
                     <textarea
                       autoFocus
+                      aria-label={t('daily.log.todays_win')}
                       value={winOfDay}
                       maxLength={280}
                       onChange={e => setWinOfDay(e.target.value)}
-                      placeholder="What was the highlight of your day?"
+                      placeholder={t('daily.log.win_placeholder')}
                       rows={4}
                       className={`w-full bg-white/10 border border-white/20 ${accentFocusBorder} rounded-xl px-4 py-3 text-white placeholder-white/40 text-sm outline-none resize-none transition-colors`}
                     />
@@ -2024,7 +2102,7 @@ export function DailyLogPage() {
               {wizardStep > 1 ? (
                 <button
                   onClick={() => { haptic('light'); setWizardStep(s => s - 1) }}
-                  aria-label="Previous step"
+                  aria-label={t('daily.log.previous_step')}
                   className="w-12 h-12 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors flex-shrink-0"
                 >
                   <ArrowRight size={18} className="text-white rotate-180" />
@@ -2041,7 +2119,7 @@ export function DailyLogPage() {
                       onClick={() => { haptic('light'); setWizardStep(s => s + 1) }}
                       className="px-4 h-12 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 hover:text-white text-xs font-semibold transition-colors"
                     >
-                      Skip
+                      {t('daily.log.skip')}
                     </button>
                   )}
                   <button
@@ -2057,15 +2135,15 @@ export function DailyLogPage() {
                     disabled={carryOverRunning && wizardStep === 1}
                     className={`flex-1 h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 ${btnPrimary} transition-colors disabled:opacity-50`}
                   >
-                    Continue <ArrowRight size={16} />
+                    {t('daily.log.continue')} <ArrowRight size={16} aria-hidden="true" />
                   </button>
                 </>
               ) : (
-                <button
+                <button aria-label={isMorning ? t('daily.log.finish_morning') : t('daily.log.finish_evening')}
                   onClick={isMorning ? finishMorningWizard : finishEveningWizard}
                   className={`flex-1 h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 ${btnFinish} transition-colors shadow-md`}
                 >
-                  <CheckCircle2 size={18} /> Finish {isMorning ? 'Morning' : 'Evening'}
+                  <CheckCircle2 size={18} aria-hidden="true" /> {isMorning ? t('daily.log.finish_morning') : t('daily.log.finish_evening')}
                 </button>
               )}
             </div>

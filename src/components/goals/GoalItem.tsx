@@ -29,9 +29,12 @@ import { useHabitLogsQuery, useMilestonesQuery } from '../../hooks/useGoalsQuery
 import { useGoalEventsQuery } from '../../hooks/useGoalEventsQuery'
 import { useProjectsQuery } from '../../hooks/useProjectsQuery'
 import { haptic } from '../../lib/haptic'
-import type { Goal } from '../../db/schema'
+import type { Goal } from '../../types/models'
 import clsx from 'clsx'
 import { startOfWeek, endOfWeek, eachDayOfInterval, format, isSameDay } from 'date-fns'
+import { useTranslation, parseLocalizedNumber } from '../../i18n'
+import { useUserSettings } from '../../hooks/useUserSettings'
+import { ConfirmDialog } from '../ConfirmDialog'
 
 const CATEGORY_ICONS: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
   Health: Activity,
@@ -65,6 +68,10 @@ const CATEGORY_COLORS: Record<string, string> = {
 }
 
 export function GoalItem({ goal }: { goal: Goal }) {
+  const { t, formatNumber, formatPercent, formatDate } = useTranslation()
+  const { data: settings } = useUserSettings()
+  const currency = settings?.currency ?? 'USD'
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const navigate = useNavigate()
   const {
     updateGoal,
@@ -127,10 +134,10 @@ export function GoalItem({ goal }: { goal: Goal }) {
 
   // Format unit label
   const unitLabel =
-    goal.measurement_type === 'currency' ? '$'
-    : goal.measurement_type === 'time' ? 'hrs'
+    goal.measurement_type === 'currency' ? currency
+    : goal.measurement_type === 'time' ? t('domains.goals.unitHours')
     : goal.measurement_type === 'percentage' ? '%'
-    : 'units'
+    : t('domains.goals.unitUnits')
 
   // Categories & Icons
   const CatIcon = getCategoryIcon(goal.category)
@@ -153,7 +160,7 @@ export function GoalItem({ goal }: { goal: Goal }) {
 
   // Handle Target/Average value logging
   const handleLog = (direction: 'add' | 'subtract') => {
-    const val = parseFloat(logValue) || 1
+    const val = parseLocalizedNumber(logValue) || 1
     if (val <= 0) return
     haptic('medium')
     addEvent.mutate({
@@ -191,23 +198,25 @@ export function GoalItem({ goal }: { goal: Goal }) {
           const log = habitLogs.find(l => l.date === dateStr)
           
           const status = log === undefined ? 'none' : log.value === 1 ? 'check' : 'fail'
-          const label = format(d, 'eeeeee') // M, T, W...
+          const label = formatDate(d, { weekday: 'narrow' })
           const isTodayDate = isSameDay(d, new Date())
 
           return (
             <button
               key={dateStr}
               type="button"
+              aria-pressed={status === 'check'}
+              aria-label={t('domains.goals.habitDay', { date: formatDate(d, { weekday: 'long', month: 'long', day: 'numeric' }), status: t(status === 'check' ? 'domains.goals.statusChecked' : status === 'fail' ? 'domains.goals.statusMissed' : 'domains.goals.statusPending') })}
               onClick={() => handleHabitToggle(dateStr, status)}
               className={clsx(
-                'flex flex-col items-center justify-center p-2 rounded-xl border text-[10px] font-bold transition-all duration-200 aspect-square',
+                'flex flex-col items-center justify-center p-2 rounded-xl border text-xs font-bold transition-all duration-200 aspect-square',
                 status === 'check' ? 'bg-success/15 border-success/40 text-success'
                 : status === 'fail' ? 'bg-danger/15 border-danger/40 text-danger'
                 : 'bg-surface-2 border-border/80 text-text-muted hover:border-text-secondary hover:text-text',
                 isTodayDate && 'ring-2 ring-accent ring-offset-2 ring-offset-bg'
               )}
             >
-              <span className="uppercase text-[9px] opacity-60 tracking-wider mb-1">{label}</span>
+              <span className="uppercase text-xs opacity-60 tracking-wider mb-1">{label}</span>
               <span className="text-xs">
                 {status === 'check' ? '✓' : status === 'fail' ? '✗' : '-'}
               </span>
@@ -240,37 +249,37 @@ export function GoalItem({ goal }: { goal: Goal }) {
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2 min-w-0">
           <span className={clsx(
-            'flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border flex-shrink-0',
+            'flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full border flex-shrink-0',
             catColor
           )}>
             <CatIcon size={10} />
-            {goal.category || 'General'}
+            {goal.category ? t(`goals.categories.${goal.category}`, goal.category) : t('domains.goals.general')}
           </span>
           {isArchived && (
-            <span className="text-[9px] font-bold px-2 py-0.5 rounded-full border border-text-muted/30 bg-surface-2 text-text-muted flex items-center gap-1 flex-shrink-0">
-              <Clock size={9} /> Auto-archived
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full border border-text-muted/30 bg-surface-2 text-text-muted flex items-center gap-1 flex-shrink-0">
+              <Clock size={9} /> {t('domains.goals.stateArchived')}
             </span>
           )}
           {linkedProject && (
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-accent/20 bg-accent/5 text-accent truncate max-w-[100px]" title={`Project: ${linkedProject.name}`}>
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full border border-accent/20 bg-accent/5 text-accent truncate max-w-[100px]" title={t('domains.goals.projectBadge', { name: linkedProject.name })}>
               {linkedProject.name}
             </span>
           )}
           {isAtRisk && !isArchived && (
-            <span className="text-[9px] font-bold px-2 py-0.5 rounded-full border border-danger/20 bg-danger/5 text-danger animate-pulse flex-shrink-0">
-              At Risk
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full border border-danger/20 bg-danger/5 text-danger animate-pulse flex-shrink-0">
+              {t('domains.goals.atRisk')}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[9px] font-bold text-text-secondary uppercase bg-surface-2 border border-border px-2 py-0.5 rounded-full tracking-wider">
-            {goal.tracker_type}
+          <span className="text-xs font-bold text-text-secondary uppercase bg-surface-2 border border-border px-2 py-0.5 rounded-full tracking-wider">
+            {t(`domains.goals.type${goal.tracker_type[0].toUpperCase()}${goal.tracker_type.slice(1)}`)}
           </span>
           <button
             onClick={() => navigate(`/goals/${goal.id}`)}
-            className="text-text-secondary hover:text-accent p-1 rounded-full hover:bg-surface-2 transition-colors"
-            title="View Details"
+            className="text-text-secondary hover:text-accent p-2 min-w-11 min-h-11 flex items-center justify-center rounded-full hover:bg-surface-2 transition-colors"
+            title={t('domains.goals.viewDetails')} aria-label={t('domains.goals.viewDetails')}
           >
             <ChevronRight size={15} />
           </button>
@@ -283,8 +292,8 @@ export function GoalItem({ goal }: { goal: Goal }) {
           <h3 className="text-sm font-semibold text-text group-hover:text-accent transition-colors leading-snug flex flex-wrap items-center gap-1">
             {goal.name}
             {isComplete && (
-              <span className="text-[9px] font-bold px-2 py-0.5 rounded bg-success/15 text-success">
-                DONE
+              <span className="text-xs font-bold px-2 py-0.5 rounded bg-success/15 text-success">
+                {t('domains.goals.doneBadge')}
               </span>
             )}
           </h3>
@@ -292,19 +301,19 @@ export function GoalItem({ goal }: { goal: Goal }) {
           {/* Target/Average Stats */}
           {goal.tracker_type === 'target' && (
             <p className="text-xs text-text-muted mt-1">
-              <span className="font-semibold text-text-secondary">{targetProgress.toLocaleString()}</span> / {targetVal.toLocaleString()} {unitLabel}
+              <span className="font-semibold text-text-secondary">{formatNumber(targetProgress)}</span> / {formatNumber(targetVal)} {unitLabel}
             </p>
           )}
 
           {goal.tracker_type === 'average' && (
             <p className="text-xs text-text-muted mt-1">
-              Current: <span className="font-semibold text-text-secondary">{averageProgress}</span> {unitLabel} (Target: {targetVal} {unitLabel})
+              {t('domains.goals.currentAverageLine', { value: formatNumber(averageProgress), unit: unitLabel, target: formatNumber(targetVal) })}
             </p>
           )}
 
           {goal.tracker_type === 'project' && (
             <p className="text-xs text-text-muted mt-1">
-              Milestones: <span className="font-semibold text-text-secondary">{completedMilestones}</span> of {totalMilestones}
+              {t('domains.goals.milestonesLine', { done: completedMilestones, total: totalMilestones })}
             </p>
           )}
 
@@ -312,15 +321,14 @@ export function GoalItem({ goal }: { goal: Goal }) {
           {goal.tracker_type === 'habit' && (
             <div className="flex items-baseline gap-1 mt-1 text-warning">
               <Flame size={15} className="fill-warning animate-pulse inline self-center mr-0.5" />
-              <span className="font-display font-extrabold text-2xl leading-none">{goal.habit_streak}</span>
-              <span className="text-[9px] text-text-muted uppercase tracking-wider font-semibold ml-1">day streak</span>
+              <span className="text-xs text-text-muted uppercase tracking-wider font-semibold ml-1">{t('domains.goals.dayStreak', { count: goal.habit_streak ?? 0 })}</span>
             </div>
           )}
         </div>
 
         {/* Hero Progress Ring on Right (non-habit types) */}
         {(goal.tracker_type === 'target' || goal.tracker_type === 'average' || goal.tracker_type === 'project') && (
-          <div className="relative w-14 h-14 flex-shrink-0">
+          <div role="img" aria-label={t('domains.goals.progressRing', { percent: formatPercent(pct / 100) })} className="relative w-14 h-14 flex-shrink-0">
             <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
               <circle cx="18" cy="18" r="16" fill="none" stroke="currentColor" className="text-surface-2" strokeWidth="3" />
               <circle cx="18" cy="18" r="16" fill="none" stroke="currentColor"
@@ -331,8 +339,8 @@ export function GoalItem({ goal }: { goal: Goal }) {
                 style={{ transition: 'stroke-dasharray 400ms ease' }}
               />
             </svg>
-            <div className="absolute inset-0 flex items-center justify-center text-[10px] font-bold font-display text-text">
-              {pct}%
+            <div className="absolute inset-0 flex items-center justify-center text-xs font-bold font-display text-text">
+              {formatPercent(pct / 100)}
             </div>
           </div>
         )}
@@ -349,12 +357,14 @@ export function GoalItem({ goal }: { goal: Goal }) {
       {/* Top 3 Milestones check-off for projects */}
       {goal.tracker_type === 'project' && milestones.length > 0 && (
         <div className="mt-4 space-y-1 bg-surface-2/40 border border-border/40 p-3 rounded-xl">
-          <p className="text-[9px] font-bold text-text-secondary uppercase tracking-wider mb-2 flex items-center gap-1">
-            <MilestoneIcon size={9} /> Milestones Quick Checklist
+          <p className="text-xs font-bold text-text-secondary uppercase tracking-wider mb-2 flex items-center gap-1">
+            <MilestoneIcon size={9} /> {t('domains.goals.milestonesQuick')}
           </p>
           {milestones.slice(0, 3).map(m => (
             <button
               key={m.id}
+              aria-pressed={m.completed}
+              aria-label={t('domains.goals.toggleMilestone', { title: m.title })}
               onClick={() => toggleMilestone.mutate({ id: m.id, completed: !m.completed })}
               className="w-full flex items-center gap-2 text-left text-xs text-text hover:bg-surface rounded-lg p-2 transition-colors border border-transparent hover:border-border/50"
             >
@@ -375,25 +385,25 @@ export function GoalItem({ goal }: { goal: Goal }) {
           {milestones.length > 3 && (
             <button
               onClick={() => navigate(`/goals/${goal.id}`)}
-              className="text-[10px] text-accent font-semibold hover:underline mt-1 block pl-1"
+              className="text-xs text-accent font-semibold hover:underline mt-1 block pl-1"
             >
-              + {milestones.length - 3} more milestones
+              {t('domains.goals.moreMilestones', { count: milestones.length - 3 })}
             </button>
           )}
         </div>
       )}
 
       {/* SMART Info block ( measurable target + deadline ) */}
-      <div className="mt-4 pt-4 border-t border-border/50 flex items-center justify-between text-[11px] text-text-muted">
+      <div className="mt-4 pt-4 border-t border-border/50 flex items-center justify-between text-xs text-text-muted">
         <span className="flex items-center gap-2 truncate max-w-[60%]">
-          <TargetIcon size={12} className="text-text-muted flex-shrink-0" /> <span className="truncate">Target: {targetVal} {goal.measurement_type !== 'binary' ? unitLabel : ''}</span>
+          <TargetIcon size={12} className="text-text-muted flex-shrink-0" /> <span className="truncate">{t('domains.goals.targetLine', { value: formatNumber(targetVal), unit: goal.measurement_type !== 'binary' ? unitLabel : '' })}</span>
         </span>
         {goal.end_date ? (
           <span className="flex items-center gap-2 flex-shrink-0 text-text-secondary">
-            <Calendar size={12} className="text-text-muted flex-shrink-0" /> {goal.end_date}
+            <Calendar size={12} className="text-text-muted flex-shrink-0" /> {formatDate(new Date(goal.end_date + 'T12:00:00'))}
           </span>
         ) : (
-          <span className="text-[10px] opacity-60">No deadline</span>
+          <span className="text-xs opacity-60">{t('domains.goals.noDeadline')}</span>
         )}
       </div>
 
@@ -402,8 +412,8 @@ export function GoalItem({ goal }: { goal: Goal }) {
         <div className="absolute right-3 bottom-[48px]">
           <button
             onClick={() => setShowLog(v => !v)}
-            className="w-8 h-8 rounded-full bg-accent/10 border border-accent/20 text-accent flex items-center justify-center hover:bg-accent/20 hover:scale-105 active:scale-95 transition-all shadow-sm"
-            title="Log progress"
+            className="w-11 h-11 rounded-full bg-accent/10 border border-accent/20 text-accent flex items-center justify-center hover:bg-accent/20 hover:scale-105 active:scale-95 transition-all shadow-sm"
+            title={t('domains.goals.logProgress')} aria-label={t('domains.goals.logProgress')} aria-expanded={showLog}
           >
             <Plus size={15} strokeWidth={2.5} />
           </button>
@@ -413,25 +423,25 @@ export function GoalItem({ goal }: { goal: Goal }) {
       {showLog && !isArchived && (
         <div className="mt-3 pt-3 border-t border-border/50 flex items-center gap-2 animate-in slide-in-from-bottom-2 duration-200">
           <input
-            type="number"
-            min="0.1"
-            step="any"
+            type="text"
+            inputMode="decimal"
+            aria-label={t('domains.goals.logProgress')}
             value={logValue}
             onChange={e => setLogValue(e.target.value)}
-            className="flex-1 min-w-0 bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-text focus:border-accent focus:outline-none text-center"
+            className="flex-1 min-w-0 bg-surface-2 border border-border rounded-lg px-3 py-2 text-xs text-text focus:border-accent text-center"
           />
-          <span className="text-[10px] text-text-muted">{unitLabel}</span>
+          <span className="text-xs text-text-muted">{unitLabel}</span>
           <button
             onClick={() => handleLog('subtract')}
             className="px-3 py-2 rounded-lg bg-danger/10 text-danger hover:bg-danger/20 transition-colors text-xs font-semibold"
           >
-            Minus
+            {t('domains.goals.minus')}
           </button>
           <button
             onClick={() => handleLog('add')}
             className="px-3 py-2 rounded-lg bg-success/10 text-success hover:bg-success/20 transition-colors text-xs font-semibold"
           >
-            Add
+            {t('domains.goals.add')}
           </button>
         </div>
       )}
@@ -440,20 +450,16 @@ export function GoalItem({ goal }: { goal: Goal }) {
       {isArchived ? (
         // Archived goals: only Reactivate + Delete
         <div className="mt-3 pt-3 border-t border-border/40 flex items-center gap-2">
-          <button
+          <button aria-label={t('domains.goals.reactivate')}
             onClick={handleReactivate}
-            className="flex-1 py-2 text-[10px] font-bold text-accent bg-accent/10 border border-accent/20 rounded-xl hover:bg-accent/20 transition-colors flex items-center justify-center gap-1"
+            className="flex-1 py-2 min-h-11 text-xs font-bold text-accent bg-accent/10 border border-accent/20 rounded-xl hover:bg-accent/20 transition-colors flex items-center justify-center gap-1"
           >
-            <RefreshCw size={10} /> Reactivate
+            <RefreshCw size={10} /> {t('domains.goals.reactivate')}
           </button>
           <button
-            onClick={() => {
-              if (window.confirm('Delete this goal permanently?')) {
-                deleteGoal.mutate(goal.id)
-              }
-            }}
-            className="p-2 text-danger bg-danger/10 border border-danger/20 rounded-xl hover:bg-danger/20 transition-colors"
-            title="Delete"
+            onClick={() => setConfirmDelete(true)}
+            className="p-2 min-w-11 min-h-11 flex items-center justify-center text-danger bg-danger/10 border border-danger/20 rounded-xl hover:bg-danger/20 transition-colors"
+            title={t('common.delete')} aria-label={t('common.delete')}
           >
             <Trash2 size={12} />
           </button>
@@ -463,38 +469,35 @@ export function GoalItem({ goal }: { goal: Goal }) {
           {/* Expand controls for other actions */}
           <div className="mt-3 flex justify-end">
             <button
+              aria-expanded={expanded}
               onClick={() => setExpanded(v => !v)}
-              className="text-[10px] font-semibold text-text-muted hover:text-text flex items-center gap-1 transition-colors"
+              className="text-xs font-semibold text-text-muted hover:text-text flex items-center gap-1 transition-colors"
             >
               {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-              {expanded ? 'Hide actions' : 'More actions'}
+              {t(expanded ? 'domains.goals.hideActions' : 'domains.goals.moreActions')}
             </button>
           </div>
 
           {expanded && (
             <div className="mt-2 pt-2 border-t border-border/40 flex items-center gap-2 animate-in fade-in duration-200">
               {!isComplete && (
-                <button
+                <button aria-label={t('domains.goals.complete')}
                   onClick={handleMarkComplete}
-                  className="flex-1 py-2 text-[10px] font-bold text-success bg-success/10 border border-success/20 rounded-xl hover:bg-success/20 transition-colors text-center"
+                  className="flex-1 py-2 min-h-11 text-xs font-bold text-success bg-success/10 border border-success/20 rounded-xl hover:bg-success/20 transition-colors text-center"
                 >
-                  ✓ Complete
+                  {t('domains.goals.complete')}
                 </button>
               )}
-              <button
+              <button aria-label={t('common.archive')}
                 onClick={handleArchive}
-                className="flex-1 py-2 text-[10px] font-bold text-text-secondary bg-surface-2 border border-border rounded-xl hover:text-text hover:bg-muted transition-colors text-center"
+                className="flex-1 py-2 min-h-11 text-xs font-bold text-text-secondary bg-surface-2 border border-border rounded-xl hover:text-text hover:bg-muted transition-colors text-center"
               >
-                Archive
+                {t('common.archive')}
               </button>
               <button
-                onClick={() => {
-                  if (window.confirm('Delete this goal permanently?')) {
-                    deleteGoal.mutate(goal.id)
-                  }
-                }}
-                className="p-2 text-danger bg-danger/10 border border-danger/20 rounded-xl hover:bg-danger/20 transition-colors"
-                title="Delete"
+                onClick={() => setConfirmDelete(true)}
+                className="p-2 min-w-11 min-h-11 flex items-center justify-center text-danger bg-danger/10 border border-danger/20 rounded-xl hover:bg-danger/20 transition-colors"
+                title={t('common.delete')} aria-label={t('common.delete')}
               >
                 <Trash2 size={12} />
               </button>
@@ -502,6 +505,16 @@ export function GoalItem({ goal }: { goal: Goal }) {
           )}
         </>
       )}
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t('domains.goals.deleteGoalQ')}
+        description={t('domains.goals.deleteGoalBody', { name: goal.name })}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        danger
+        onConfirm={() => deleteGoal.mutate(goal.id)}
+      />
     </div>
   )
 }

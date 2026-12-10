@@ -8,9 +8,6 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
 import { useAppStore } from '../../store/useAppStore'
-import { useSyncStore } from '../../store/useSyncStore'
-import { useDb } from '../../db/DbContext'
-import { exportAllDataToJson } from '../../lib/exportUtils'
 import { useTranslation } from '../../i18n'
 import { useConversationsQuery } from '../../hooks/useConversationsQuery'
 import { WeeklyRecapModal } from '../../components/dashboard/WeeklyRecapModal'
@@ -20,31 +17,29 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 // Each module carries its own accent color (Phase 17) so the icon tiles
 // in the "More Modules" / "Pinned in Nav" lists are visually distinct.
 const ALL_MODULES = [
-  { key: 'home',     to: '/',         icon: LayoutDashboard, label: 'Home',      color: '#6366f1' },
-  { key: 'day',      to: '/day',      icon: Heart,           label: 'Daily Log', color: '#f59e0b' },
-  { key: 'tasks',    to: '/tasks',    icon: CheckSquare,     label: 'Tasks',     color: '#10b981' },
-  { key: 'finance',  to: '/finance',  icon: DollarSign,      label: 'Finance',   color: '#3b82f6' },
-  { key: 'goals',    to: '/goals',    icon: Target,          label: 'Goals',     color: '#8b5cf6' },
-  { key: 'projects', to: '/projects', icon: Briefcase,       label: 'Projects',  color: '#f97316' },
-  { key: 'books',    to: '/books',    icon: BookOpen,        label: 'Books',     color: '#ec4899' },
-  { key: 'agenda',   to: '/agenda',   icon: CalendarDays,    label: 'Agenda',    color: '#14b8a6' },
-  { key: 'inbox',    to: '/inbox',    icon: Inbox,           label: 'Inbox',     color: '#ef4444' },
-  { key: 'notes',    to: '/notes',    icon: FileText,        label: 'Notes',     color: '#84cc16' },
-  { key: 'search',   to: '/search',   icon: Search,          label: 'Search',    color: '#64748b' },
+  { key: 'home',     to: '/',         icon: LayoutDashboard, labelKey: 'nav.home',      color: '#6366f1' },
+  { key: 'day',      to: '/day',      icon: Heart,           labelKey: 'shell.nav.daily_log', color: '#f59e0b' },
+  { key: 'tasks',    to: '/tasks',    icon: CheckSquare,     labelKey: 'nav.tasks',     color: '#10b981' },
+  { key: 'finance',  to: '/finance',  icon: DollarSign,      labelKey: 'nav.finance',   color: '#3b82f6' },
+  { key: 'goals',    to: '/goals',    icon: Target,          labelKey: 'nav.goals',     color: '#8b5cf6' },
+  { key: 'projects', to: '/projects', icon: Briefcase,       labelKey: 'nav.projects',  color: '#f97316' },
+  { key: 'books',    to: '/books',    icon: BookOpen,        labelKey: 'nav.books',     color: '#ec4899' },
+  { key: 'agenda',   to: '/agenda',   icon: CalendarDays,    labelKey: 'nav.agenda',    color: '#14b8a6' },
+  { key: 'inbox',    to: '/inbox',    icon: Inbox,           labelKey: 'nav.inbox',     color: '#ef4444' },
+  { key: 'notes',    to: '/notes',    icon: FileText,        labelKey: 'nav.notes',     color: '#84cc16' },
+  { key: 'search',   to: '/search',   icon: Search,          labelKey: 'nav.search',    color: '#64748b' },
+  { key: 'messages', to: '/messages', icon: MessageSquare,   labelKey: 'shell.nav.messages', color: '#007AFF' },
 ]
 
 export function MorePage() {
   const navigate = useNavigate()
   const { profile, signOut } = useAuth()
-  const db = useDb()
   const { navItems } = useAppStore()
-  const { pendingCount, blockedCount } = useSyncStore()
-  const unsyncedCount = pendingCount + blockedCount
-  const { t } = useTranslation()
+  const { t, formatNumber } = useTranslation()
   const [recapOpen, setRecapOpen] = useState(false)
   const { totalUnreadCount } = useConversationsQuery()
 
-  const displayName = profile?.display_name || 'You'
+  const displayName = profile?.display_name || t('shell.nav.you')
   const initials    = displayName.slice(0, 2).toUpperCase()
   const [signOutOpen, setSignOutOpen] = useState(false)
 
@@ -81,15 +76,15 @@ export function MorePage() {
           <Sparkles size={18} className="text-violet-400" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-text">Weekly Recap</p>
-          <p className="text-xs text-text-muted">Review last week's highlights</p>
+          <p className="text-sm font-semibold text-text">{t('shell.more.weekly_recap')}</p>
+          <p className="text-xs text-text-muted">{t('shell.more.weekly_recap_sub')}</p>
         </div>
         <ChevronRight size={16} className="text-text-muted flex-shrink-0" />
       </button>
 
       {/* Routines quick launch */}
       <section className="space-y-2">
-        <h2 className="text-[11px] font-bold text-text-muted uppercase tracking-widest px-1">
+        <h2 className="text-xs font-bold text-text-muted uppercase tracking-widest px-1">
           {t('more.routines', 'Routines')}
         </h2>
         <div className="grid grid-cols-2 gap-3">
@@ -119,20 +114,25 @@ export function MorePage() {
       {/* All modules */}
       {others.length > 0 && (
         <section className="space-y-2">
-          <h2 className="text-[11px] font-bold text-text-muted uppercase tracking-widest px-1">
+          <h2 className="text-xs font-bold text-text-muted uppercase tracking-widest px-1">
             {t('more.more_modules', 'More Modules')}
           </h2>
           <div className="bg-surface border border-border rounded-2xl overflow-hidden divide-y divide-border">
-            {others.map(({ key, to, icon: Icon, label, color }) => (
+            {others.map(({ key, to, icon: Icon, labelKey, color }) => (
               <button
                 key={key}
                 onClick={() => go(to)}
-                className="w-full flex items-center gap-3 px-4 py-4 hover:bg-surface-2 press-row transition-colors text-left"
+                className="w-full flex items-center gap-3 px-4 py-4 min-h-[44px] hover:bg-surface-2 press-row transition-colors text-left"
               >
                 <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: color }}>
                   <Icon size={18} className="text-white" />
                 </div>
-                <span className="text-sm font-medium text-text flex-1">{t(`nav.${key}`, label)}</span>
+                <span className="text-sm font-medium text-text flex-1">{t(labelKey)}</span>
+                {key === 'messages' && totalUnreadCount > 0 && (
+                  <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#007AFF] text-white" aria-label={t('shell.more.unread', { count: totalUnreadCount })}>
+                    {formatNumber(totalUnreadCount)}
+                  </span>
+                )}
                 <ChevronRight size={15} className="text-text-muted" />
               </button>
             ))}
@@ -142,20 +142,25 @@ export function MorePage() {
 
       {/* Nav modules — already pinned */}
       <section className="space-y-2">
-        <h2 className="text-[11px] font-bold text-text-muted uppercase tracking-widest px-1">
+        <h2 className="text-xs font-bold text-text-muted uppercase tracking-widest px-1">
           {t('more.pinned', 'Pinned in Nav')}
         </h2>
         <div className="bg-surface border border-accent/20 rounded-2xl overflow-hidden divide-y divide-border">
-          {pinned.map(({ key, to, icon: Icon, label, color }) => (
+          {pinned.map(({ key, to, icon: Icon, labelKey, color }) => (
             <button
               key={key}
               onClick={() => go(to)}
-              className="w-full flex items-center gap-3 px-4 py-4 hover:bg-accent/5 press-row transition-colors text-left"
+              className="w-full flex items-center gap-3 px-4 py-4 min-h-[44px] hover:bg-accent/5 press-row transition-colors text-left"
             >
               <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: color }}>
                 <Icon size={18} className="text-white" />
               </div>
-              <span className="text-sm font-medium text-text flex-1">{t(`nav.${key}`, label)}</span>
+              <span className="text-sm font-medium text-text flex-1">{t(labelKey)}</span>
+              {key === 'messages' && totalUnreadCount > 0 && (
+                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#007AFF] text-white" aria-label={t('shell.more.unread', { count: totalUnreadCount })}>
+                  {formatNumber(totalUnreadCount)}
+                </span>
+              )}
               <ChevronRight size={15} className="text-accent/60" />
             </button>
           ))}
@@ -164,42 +169,29 @@ export function MorePage() {
 
       {/* Settings + Sign out */}
       <section className="space-y-2">
-        <h2 className="text-[11px] font-bold text-text-muted uppercase tracking-widest px-1">
+        <h2 className="text-xs font-bold text-text-muted uppercase tracking-widest px-1">
           {t('more.account', 'Account')}
         </h2>
         <div className="bg-surface border border-border rounded-2xl overflow-hidden divide-y divide-border">
           <button
-            onClick={() => go('/messages')}
-            className="w-full flex items-center gap-3 px-4 py-4 hover:bg-surface-2 press-row transition-colors text-left"
-          >
-            <MessageSquare size={17} className="text-[#007AFF] flex-shrink-0" />
-            <span className="text-sm font-medium text-text flex-1">Messages</span>
-            {totalUnreadCount > 0 && (
-              <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#007AFF] text-white">
-                {totalUnreadCount}
-              </span>
-            )}
-            <ChevronRight size={15} className="text-text-muted" />
-          </button>
-          <button
             onClick={() => go('/friends')}
-            className="w-full flex items-center gap-3 px-4 py-4 hover:bg-surface-2 press-row transition-colors text-left"
+            className="w-full flex items-center gap-3 px-4 py-4 min-h-[44px] hover:bg-surface-2 press-row transition-colors text-left"
           >
             <Users size={17} className="text-accent flex-shrink-0" />
-            <span className="text-sm font-medium text-text flex-1">Friends & Social</span>
+            <span className="text-sm font-medium text-text flex-1">{t('shell.more.friends_social')}</span>
             <ChevronRight size={15} className="text-text-muted" />
           </button>
           <button
             onClick={() => go('/trash')}
-            className="w-full flex items-center gap-3 px-4 py-4 hover:bg-surface-2 press-row transition-colors text-left"
+            className="w-full flex items-center gap-3 px-4 py-4 min-h-[44px] hover:bg-surface-2 press-row transition-colors text-left"
           >
             <Trash2 size={17} className="text-text-secondary flex-shrink-0" />
-            <span className="text-sm font-medium text-text flex-1">Trash</span>
+            <span className="text-sm font-medium text-text flex-1">{t('shell.more.trash')}</span>
             <ChevronRight size={15} className="text-text-muted" />
           </button>
           <button
             onClick={() => go('/settings')}
-            className="w-full flex items-center gap-3 px-4 py-4 hover:bg-surface-2 press-row transition-colors text-left"
+            className="w-full flex items-center gap-3 px-4 py-4 min-h-[44px] hover:bg-surface-2 press-row transition-colors text-left"
           >
             <Settings size={17} className="text-text-secondary flex-shrink-0" />
             <span className="text-sm font-medium text-text flex-1">{t('settings.title', 'Settings')}</span>
@@ -207,7 +199,7 @@ export function MorePage() {
           </button>
           <button
             onClick={() => setSignOutOpen(true)}
-            className="w-full flex items-center gap-3 px-4 py-4 hover:bg-danger/5 press-row transition-colors text-left"
+            className="w-full flex items-center gap-3 px-4 py-4 min-h-[44px] hover:bg-danger/5 press-row transition-colors text-left"
           >
             <LogOut size={17} className="text-danger flex-shrink-0" />
             <span className="text-sm font-medium text-danger flex-1">{t('more.sign_out', 'Sign Out')}</span>
@@ -218,19 +210,9 @@ export function MorePage() {
       <ConfirmDialog
         open={signOutOpen}
         onOpenChange={setSignOutOpen}
-        title={unsyncedCount > 0 ? 'Unsynced changes on this device' : 'Sign out?'}
-        description={
-          unsyncedCount > 0
-            ? `You have ${unsyncedCount} unsynced change(s) (${pendingCount} pending, ${blockedCount} blocked) that have not been saved to the cloud yet. Export a backup first so you don't lose them.`
-            : "You'll be signed out of your account. Your data is safely synced."
-        }
-        confirmLabel={unsyncedCount > 0 ? 'Sign Out Anyway' : 'Sign Out'}
-        variant={unsyncedCount > 0 ? 'danger' : 'default'}
-        secondaryAction={
-          unsyncedCount > 0
-            ? { label: 'Export Backup First', onClick: () => void exportAllDataToJson(db) }
-            : undefined
-        }
+        title={t('shell.more.sign_out_title')}
+        description={t('shell.more.sign_out_body')}
+        confirmLabel={t('more.sign_out')}
         onConfirm={signOut}
       />
     </div>

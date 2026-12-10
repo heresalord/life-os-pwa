@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { getUserLocalDate } from '../lib/dateUtils'
+import { getUserLocalDate, resolveTimeZone, msUntilMidnight } from '../lib/dateUtils'
 import { getAccentShades } from '../lib/colorUtils'
 
 export type Theme = 'dark' | 'light' | 'oled' | 'warm-paper' | 'nordic-dusk'
@@ -107,7 +107,9 @@ function applyAccentColor(color: string | null) {
 const savedAccent = localStorage.getItem('lifeos-accent')
 if (savedAccent) applyAccentColor(savedAccent)
 
-const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+// Hydrate the saved timezone (profile hydration in AuthContext overrides
+// this when it resolves); invalid stored values fall back to the device tz.
+const defaultTimezone = resolveTimeZone(localStorage.getItem('lifeos-timezone'))
 
 export const useAppStore = create<AppState>((set, get) => ({
   timezone: defaultTimezone,
@@ -122,7 +124,18 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSelectedDate: (date) => set({ selectedDate: date }),
   setDate: (date) => set({ selectedDate: date }),
-  setTimezone: (tz) => set({ timezone: tz }),
+  setTimezone: (tz) => {
+    const resolved = resolveTimeZone(tz)
+    const prev = get()
+    try { localStorage.setItem('lifeos-timezone', resolved) } catch { /* ignore */ }
+    // If the user was viewing "today" in the old timezone, keep them on
+    // today in the new one instead of stranding them on a stale date.
+    const wasToday = prev.selectedDate === getUserLocalDate(prev.timezone)
+    set({
+      timezone: resolved,
+      selectedDate: wasToday ? getUserLocalDate(resolved) : prev.selectedDate,
+    })
+  },
   setTheme: (theme) => {
     // Switching manually cancels any active auto-theme
     clearInterval((window as any).__lifeos_theme_tick)
@@ -188,3 +201,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ sidebarPinnedOpen: v })
   },
 }))
+
+// ── Midnight rollover ────────────────────────────────────────────────────────
+// If the selected date is "today", advance it when the calendar day rolls
+// over in the app timezone. A date the user deliberately navigated to is
+// left alone.
+let rolloverTimer: ReturnType<typeof setTimeout> | null = null
+let lastKnownToday = getUserLocalDate(useAppStore.getState().timezone)
+
+function checkMidnightRollover() {
+  const state = useAppStore.getState()
+  const newToday = getUserLocalDate(state.timezone)
+  if (newToday !== lastKnownToday) {
+    if (state.selectedDate === lastKnownToday) {
+      useAppStore.setState({ selectedDate: newToday })
+    }
+    lastKnownToday = newToday
+  }
+}
+
+function scheduleMidnightRollover() {
+  if (rolloverTimer) clearTimeout(rolloverTimer)
+  rolloverTimer = setTimeout(() => {
+    checkMidnightRollover()
+    scheduleMidnightRollover()
+  }, msUntilMidnight(useAppStore.getState().timezone) + 250)
+}
+
+if (typeof window !== 'undefined') {
+  scheduleMidnightRollover()
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return
+    // Timers are throttled in background tabs/WebViews; re-check on return.
+    checkMidnightRollover()
+    scheduleMidnightRollover()
+  })
+}

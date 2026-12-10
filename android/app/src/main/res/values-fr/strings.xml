@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kairo</string>
+    <string name="title_activity_main">Kairo</string>
+    <string name="widget_tasks_description">Affiche les tâches en attente et terminées du jour</string>
+    <string name="widget_finance_description">Affiche le solde total ainsi que les revenus et dépenses du jour</string>
+    <string name="widget_inbox_description">Affiche les éléments non traités et la dernière capture</string>
+    <string name="widget_tasks_label">Tâches du jour</string>
+    <string name="widget_finance_label">Aperçu des finances</string>
+    <string name="widget_inbox_label">Boîte de réception</string>
+    <string name="widget_finance_title">FINANCES</string>
+    <string name="widget_total_balance">Solde total</string>
+    <string name="widget_income">Revenus</string>
+    <string name="widget_expenses">Dépenses</string>
+    <string name="widget_inbox_title">RÉCEPTION</string>
+    <string name="widget_inbox_capture">Appuyez pour capturer une pensée</string>
+    <string name="widget_tasks_title">TÂCHES DU JOUR</string>
+    <string name="widget_pending">en attente</string>
+    <string name="widget_no_priority_task">Aucune tâche prioritaire</string>
+</resources>

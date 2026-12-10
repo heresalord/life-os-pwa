@@ -16,7 +16,7 @@
  *   - Prefix key    → used in invalidateQueries for broad invalidation.
  *     Prefix keys end with just the table name so they match all variants
  *     (any date, any filter) for that table + user combo. Since the app now
- *     uses user-scoped Dexie databases and clears React Query cache on
+ *     clears the React Query cache on account switch and
  *     signout, broad table-level invalidation is safe even without userId
  *     in the prefix.
  *

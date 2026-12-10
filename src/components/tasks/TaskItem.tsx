@@ -1,12 +1,13 @@
-import React, { useRef, useState } from 'react'
+import React, { useId, useRef, useState } from 'react'
 import { Check, X, RotateCw, Trash2, GripVertical, Pencil, ChevronDown, ChevronRight, CalendarDays, Clock } from 'lucide-react'
 import { haptic } from '../../lib/haptic'
-import type { Task } from '../../db/schema'
+import type { Task } from '../../types/models'
 import type { DraggableProvidedDragHandleProps } from '@hello-pangea/dnd'
-import { format, isPast, isToday } from 'date-fns'
+import { isPast, isToday } from 'date-fns'
 import { useProjectsQuery } from '../../hooks/useProjectsQuery'
 import { TaskEditSheet } from './TaskEditSheet'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
 
 interface Subtask { id: string; title: string; completed: boolean }
 
@@ -23,6 +24,8 @@ interface TaskItemProps {
 export function TaskItem({
   task, onToggleComplete, onToggleSkip, onDelete, onUpdateSubtasks, dragHandleProps
 }: TaskItemProps) {
+  const { t, formatDate, formatTime: formatClock } = useTranslation()
+  const uid = useId()
   const [dragX, setDragX] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [editSheetOpen, setEditSheetOpen] = useState(false)
@@ -38,11 +41,9 @@ export function TaskItem({
   const { data: projects } = useProjectsQuery()
   const linkedProject = projects?.find(p => p.id === task.project_id)
 
-  const formatTime = (t: string) => {
-    const [h, m] = t.split(':')
-    const hr   = parseInt(h)
-    const ampm = hr >= 12 ? 'PM' : 'AM'
-    return `${hr % 12 || 12}:${m} ${ampm}`
+  const formatTime = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number)
+    return formatClock(new Date(2000, 0, 1, h, m))
   }
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -126,8 +127,8 @@ export function TaskItem({
   // Due date display
   const dueDateStr = task.due_date
     ? isToday(new Date(task.due_date + 'T12:00:00'))
-      ? 'Today'
-      : format(new Date(task.due_date + 'T12:00:00'), 'MMM d')
+      ? t('common.today')
+      : formatDate(new Date(task.due_date + 'T12:00:00'), { day: 'numeric', month: 'short' })
     : null
   const isOverdue = task.due_date && isPast(new Date(task.due_date + 'T23:59:59')) && !task.completed
 
@@ -154,7 +155,7 @@ export function TaskItem({
       <div className="absolute inset-y-0 left-0 flex items-center justify-start bg-success/15 px-4 w-full">
         <div className="flex items-center gap-2 text-success font-semibold text-xs">
           <Check size={16} />
-          <span>Complete Task</span>
+          <span>{t('core.tasks.complete')}</span>
         </div>
       </div>
 
@@ -162,20 +163,20 @@ export function TaskItem({
       {pendingDelete ? (
         <div className="absolute inset-0 flex items-center justify-between bg-danger/10 px-4">
           <span className="text-xs text-danger font-medium flex items-center gap-2">
-            <Trash2 size={13} /> Task deleted
+            <Trash2 size={13} /> {t('core.tasks.deleted')}
           </span>
-          <button
+          <button aria-label={t('common.undo')}
             onClick={handleUndoDelete}
-            className="text-xs font-semibold text-danger border border-danger/40 px-3 py-2 rounded-lg hover:bg-danger/10 transition-colors"
+            className="text-xs font-semibold text-danger border border-danger/40 px-3 py-2 min-h-11 rounded-lg hover:bg-danger/10 transition-colors"
           >
-            Undo
+            {t('common.undo')}
           </button>
         </div>
       ) : (
         <div className="absolute inset-y-0 right-0 flex items-center justify-end bg-danger/20 px-4 w-full">
           <div className="flex items-center gap-2 text-danger font-semibold text-xs">
             <Trash2 size={16} />
-            <span>Delete</span>
+            <span>{t('common.delete')}</span>
           </div>
         </div>
       )}
@@ -196,13 +197,15 @@ export function TaskItem({
       >
         {/* Drag handle */}
         {isPending && dragHandleProps ? (
-          <div {...dragHandleProps} className="text-text-muted hover:text-text-secondary flex-shrink-0 cursor-grab active:cursor-grabbing touch-none select-none">
+          <div {...dragHandleProps} role="button" tabIndex={0} aria-label={t('core.tasks.reorder_named', { title: task.title })} className="text-text-muted hover:text-text-secondary flex-shrink-0 cursor-grab active:cursor-grabbing touch-none select-none focus-visible:outline-2 focus-visible:outline-accent rounded">
             <GripVertical size={16} />
           </div>
         ) : <div className="w-4 flex-shrink-0" />}
 
         {/* Checkbox */}
-        <button onClick={handleCheckClick}
+        <button type="button" onClick={handleCheckClick}
+          aria-pressed={task.completed}
+          aria-label={task.completed ? t('core.tasks.uncomplete_named', { title: task.title }) : t('core.tasks.complete_named', { title: task.title })}
           style={{ transition: 'transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1)' }}
           className={clsx(
             'w-5 h-5 rounded flex items-center justify-center border flex-shrink-0 transition-all',
@@ -231,23 +234,23 @@ export function TaskItem({
           {/* Metadata row */}
           <div className="flex items-center gap-2 flex-wrap">
             {task.carried_from && (
-              <span className="text-[10px] text-text-muted flex items-center gap-1 select-none">
-                <RotateCw size={9} /> Carried
+              <span className="text-xs text-text-muted flex items-center gap-1 select-none">
+                <RotateCw size={9} /> {t('tasks.carried')}
               </span>
             )}
             {dueDateStr && (
-              <span className={clsx('text-[10px] flex items-center gap-1 select-none', isOverdue ? 'text-danger font-medium' : 'text-text-muted')}>
-                <CalendarDays size={9} /> {dueDateStr}{isOverdue ? ' · Overdue' : ''}
+              <span className={clsx('text-xs flex items-center gap-1 select-none', isOverdue ? 'text-danger font-medium' : 'text-text-muted')}>
+                <CalendarDays size={9} /> {dueDateStr}{isOverdue ? ` · ${t('tasks.overdue')}` : ''}
               </span>
             )}
             {task.time_block_start && (
-              <span className="text-[10px] text-accent font-medium flex items-center gap-1 select-none">
+              <span className="text-xs text-accent font-medium flex items-center gap-1 select-none">
                 <Clock size={9} /> {formatTime(task.time_block_start)}{task.time_block_end ? ` – ${formatTime(task.time_block_end)}` : ''}
               </span>
             )}
             {linkedProject && (
               <span
-                className="text-[9px] font-bold px-2 py-0.2 rounded border uppercase tracking-wider flex items-center gap-1 select-none"
+                className="text-xs font-bold px-2 py-0.2 rounded border uppercase tracking-wider flex items-center gap-1 select-none"
                 style={{
                   borderColor: `${linkedProject.color}33`,
                   color: linkedProject.color || '#3b82f6',
@@ -258,14 +261,14 @@ export function TaskItem({
               </span>
             )}
             {hasSubtasks && (
-              <span className="text-[10px] text-text-muted select-none">{doneCount}/{subtasks.length} subtasks</span>
+              <span className="text-xs text-text-muted select-none">{t('core.tasks.subtasks_progress', { done: doneCount, total: subtasks.length })}</span>
             )}
           </div>
         </div>
 
         {/* Subtask expand toggle */}
         {hasSubtasks && isPending && (
-          <button onClick={() => setExpanded(v => !v)} className="text-text-muted hover:text-text flex-shrink-0 p-1 transition-colors">
+          <button type="button" aria-expanded={expanded} aria-label={expanded ? t('core.tasks.hide_subtasks', { title: task.title }) : t('core.tasks.show_subtasks', { title: task.title })} onClick={() => setExpanded(v => !v)} className="text-text-muted hover:text-text flex-shrink-0 p-2 min-h-11 min-w-11 flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
             {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </button>
         )}
@@ -275,22 +278,29 @@ export function TaskItem({
           <button
             onClick={() => setEditSheetOpen(true)}
             className="text-text-muted hover:text-accent p-2 flex-shrink-0 transition-colors min-w-[36px] min-h-[36px] flex items-center justify-center md:opacity-0 md:group-hover:opacity-100"
-            aria-label="Edit task"
+            aria-label={t('core.tasks.edit_named', { title: task.title })} title={t('common.edit')}
           >
             <Pencil size={14} />
           </button>
         )}
 
+        {isPending && (
+          <button type="button" aria-label={t('core.common.delete_named', { name: task.title })} title={t('common.delete')}
+            onClick={() => onDelete(task.id)}
+            className="text-text-muted hover:text-danger p-2 min-h-11 min-w-11 flex items-center justify-center flex-shrink-0 select-none focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
+            <Trash2 size={15} />
+          </button>
+        )}
         {/* Skip / Undo */}
         {isPending && (
-          <button onClick={() => onToggleSkip(task.id, task.skipped)} className="text-text-muted hover:text-warning p-1 flex-shrink-0 select-none" title="Skip">
+          <button type="button" onClick={() => onToggleSkip(task.id, task.skipped)} aria-label={t('core.tasks.skip_named', { title: task.title })} className="text-text-muted hover:text-warning p-2 min-h-11 min-w-11 flex items-center justify-center flex-shrink-0 select-none focus-visible:outline-2 focus-visible:outline-accent rounded-lg" title={t('core.tasks.skip')}>
             <X size={16} />
           </button>
         )}
         {(task.completed || task.skipped) && (
-          <button onClick={() => { if (task.completed) onToggleComplete(task.id, true); else onToggleSkip(task.id, true) }}
-            className="text-[10px] text-text-muted hover:text-text border border-border px-2 py-1 rounded flex-shrink-0 select-none">
-            Undo
+          <button type="button" aria-label={t('core.tasks.undo_named', { title: task.title })} onClick={() => { if (task.completed) onToggleComplete(task.id, true); else onToggleSkip(task.id, true) }}
+            className="text-xs text-text-muted hover:text-text border border-border px-2 py-1 min-h-11 rounded flex-shrink-0 select-none focus-visible:outline-2 focus-visible:outline-accent">
+            {t('common.undo')}
           </button>
         )}
       </div>
@@ -299,15 +309,18 @@ export function TaskItem({
       {expanded && hasSubtasks && (
         <div className="border-t border-border bg-bg/30 px-4 py-2 space-y-1">
           {subtasks.map(sub => (
-            <label key={sub.id} className="flex items-center gap-2 cursor-pointer py-1 group/sub">
-              <div
+            <label htmlFor={`${uid}-subtask-${sub.id}`} key={sub.id} className="flex items-center gap-2 cursor-pointer py-1 group/sub min-h-11">
+              <button id={`${uid}-subtask-${sub.id}`}
+                type="button"
+                aria-pressed={sub.completed}
+                aria-label={sub.title}
                 onClick={() => toggleSubtask(sub.id)}
                 className={clsx(
                   'w-4 h-4 rounded flex items-center justify-center border flex-shrink-0 transition-all cursor-pointer',
                   sub.completed ? 'bg-success border-success text-bg' : 'border-border hover:border-text-muted text-transparent hover:text-text-muted'
                 )}>
                 <Check size={10} strokeWidth={3} />
-              </div>
+              </button>
               <span className={clsx('text-xs flex-1 select-none', sub.completed ? 'line-through text-text-muted' : 'text-text-secondary')}>
                 {sub.title}
               </span>

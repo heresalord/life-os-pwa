@@ -15,6 +15,7 @@ export default defineConfig({
         name: 'Kairo',
         short_name: 'Kairo',
         description: 'Capture what matters, when it matters',
+        lang: 'en',
         start_url: '/',
         display: 'standalone',
         background_color: '#0a0a0a',
@@ -36,11 +37,11 @@ export default defineConfig({
         runtimeCaching: [
           // ── Supabase REST API ────────────────────────────────────────────────
           // Use NetworkOnly so the service worker NEVER caches API responses.
-          // The app already uses Dexie (IndexedDB) for offline support, so we
-          // don't need the service worker to cache these. Without this fix the
-          // service worker's 3-second timeout caused it to serve stale cached
-          // responses for refetches triggered right after mutations, making
-          // changes appear to "disappear" until the user refreshed.
+          // Kairo is online-first: Supabase is the source of truth and no
+          // API data is served from cache. Without this the service
+          // worker's timeout could serve stale cached responses for
+          // refetches triggered right after mutations, making changes
+          // appear to "disappear" until the user refreshed.
           {
             urlPattern: /^https:\/\/.*\.supabase\.co\/rest\/.*/,
             handler: 'NetworkOnly',
@@ -62,6 +63,22 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return 'vendor-react'
+          if (id.includes('@supabase')) return 'vendor-supabase'
+          if (id.includes('@tanstack')) return 'vendor-query'
+          if (id.includes('lucide-react')) return 'vendor-icons'
+          if (id.includes('date-fns')) return 'vendor-date'
+          return undefined
+        },
+      },
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

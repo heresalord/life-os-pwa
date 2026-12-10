@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { format, subDays } from 'date-fns'
+import { subDays } from 'date-fns'
 import { useTransactionsRange } from '../../../hooks/useRangeQueries'
 import { useTransactionMutations } from '../../../hooks/useTransactionMutations'
 import { useScrollToHighlight } from '../../../hooks/useScrollToHighlight'
@@ -12,8 +12,9 @@ import { useAppStore } from '../../../store/useAppStore'
 import { getUserLocalDate } from '../../../lib/dateUtils'
 import { haptic } from '../../../lib/haptic'
 import { SheetSelect } from '../../../components/SheetSelect'
-import type { Transaction } from '../../../db/schema'
+import type { Transaction } from '../../../types/models'
 import clsx from 'clsx'
+import { useTranslation, foldForSearch } from '../../../i18n'
 
 type TypeFilter = 'all' | 'expense' | 'income' | 'adjustment'
 
@@ -33,6 +34,8 @@ interface TransactionsTabProps {
 }
 
 export function TransactionsTab({ currency, from, to, today, highlightId, addOpen, onAddOpenChange }: TransactionsTabProps) {
+  const { t, formatCurrency, formatDate } = useTranslation()
+  const categoryLabel = (id: string) => t(`domains.finance.categories.${id}`, id)
   const { selectedDate, timezone } = useAppStore()
 
   const [typeFilter,     setTypeFilter]     = useState<TypeFilter>('all')
@@ -57,15 +60,16 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
   }, [txns])
 
   const filtered = useMemo(() => {
-    return txns.filter((t: Transaction) => {
-      const matchType   = typeFilter === 'all' || t.type === typeFilter
-      const matchCat    = categoryFilter === 'all' || t.category === categoryFilter
+    return txns.filter((txn: Transaction) => {
+      const matchType   = typeFilter === 'all' || txn.type === typeFilter
+      const matchCat    = categoryFilter === 'all' || txn.category === categoryFilter
       const matchSearch = !search.trim() ||
-        t.category.toLowerCase().includes(search.toLowerCase()) ||
-        (t.description ?? '').toLowerCase().includes(search.toLowerCase())
+        foldForSearch(txn.category).includes(foldForSearch(search)) ||
+        foldForSearch(t(`domains.finance.categories.${txn.category}`, txn.category)).includes(foldForSearch(search)) ||
+        foldForSearch(txn.description ?? '').includes(foldForSearch(search))
       return matchType && matchCat && matchSearch
     })
-  }, [txns, typeFilter, categoryFilter, search])
+  }, [txns, typeFilter, categoryFilter, search, t])
 
   // Group by date, sorted newest first
   const grouped = useMemo(() => {
@@ -99,10 +103,10 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
             <input
               type="text"
-              placeholder="Search activity..."
+              placeholder={t('domains.finance.searchActivity')} aria-label={t('domains.finance.searchActivity')}
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="w-full bg-surface-2 border border-border rounded-xl pl-8 pr-8 py-2 text-xs text-text placeholder-text-muted focus:outline-none focus:border-accent"
+              className="w-full bg-surface-2 border border-border rounded-xl pl-8 pr-8 py-2 text-xs text-text placeholder-text-muted focus:border-accent"
             />
             {search && (
               <button
@@ -111,7 +115,7 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
                   setSearch('')
                 }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text p-0.5"
-                aria-label="Clear search"
+                aria-label={t('domains.finance.clearSearch')}
               >
                 <X size={13} />
               </button>
@@ -121,14 +125,14 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
           {allCategories.length > 2 && (
             <div className="w-36 sm:w-44 flex-shrink-0">
               <SheetSelect
-                label="Category"
+                label={t('domains.finance.category')}
                 value={categoryFilter}
                 onChange={(cat) => {
                   haptic('light')
                   setCategoryFilter(cat)
                 }}
                 capitalize
-                options={allCategories.map(c => ({ value: c, label: c === 'all' ? 'All categories' : c }))}
+                options={allCategories.map(c => ({ value: c, label: c === 'all' ? t('domains.finance.allCategories') : categoryLabel(c) }))}
               />
             </div>
           )}
@@ -136,19 +140,20 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
 
         {/* Type filter pills */}
         <div className="flex gap-1 bg-surface-2 rounded-xl p-1 overflow-x-auto">
-          {(['all', 'expense', 'income', 'adjustment'] as TypeFilter[]).map(t => (
+          {(['all', 'expense', 'income', 'adjustment'] as TypeFilter[]).map(tf => (
             <button
-              key={t}
+              key={tf}
+              aria-pressed={typeFilter === tf}
               onClick={() => {
                 haptic('light')
-                setTypeFilter(t)
+                setTypeFilter(tf)
               }}
               className={clsx(
-                'flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold capitalize transition-all whitespace-nowrap active:scale-95 cursor-pointer text-center',
-                typeFilter === t ? 'bg-bg text-text shadow-xs' : 'text-text-muted hover:text-text'
+                'flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all whitespace-nowrap active:scale-95 cursor-pointer text-center min-h-11',
+                typeFilter === tf ? 'bg-bg text-text shadow-xs' : 'text-text-muted hover:text-text'
               )}
             >
-              {t}
+              {t(`domains.finance.type${tf[0].toUpperCase()}${tf.slice(1)}`)}
             </button>
           ))}
         </div>
@@ -158,27 +163,27 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
       {filtered.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-surface border border-border rounded-2xl p-4 shadow-xs">
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Total Spent</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-text-muted">{t('domains.finance.totalSpent')}</span>
             <p className="text-lg font-display font-bold text-danger mt-0.5">
-              −{totals.expense.toFixed(2)} <span className="text-xs font-normal text-text-muted font-body">{currency}</span>
+              −{formatCurrency(totals.expense, currency)}
             </p>
           </div>
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Total Earned</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-text-muted">{t('domains.finance.totalEarned')}</span>
             <p className="text-lg font-display font-bold text-success mt-0.5">
-              +{totals.income.toFixed(2)} <span className="text-xs font-normal text-text-muted font-body">{currency}</span>
+              +{formatCurrency(totals.income, currency)}
             </p>
           </div>
           <div className="col-span-2 sm:col-span-1 flex flex-col justify-center sm:border-l sm:border-border/50 sm:pl-3">
             <div className="flex items-center justify-between sm:justify-start gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted">Activity</span>
-              <span className="px-2 py-0.5 rounded-full bg-surface-2 text-[10px] font-bold text-text-secondary">
-                {filtered.length} txn{filtered.length !== 1 ? 's' : ''}
+              <span className="text-xs font-bold uppercase tracking-wider text-text-muted">{t('domains.finance.activity')}</span>
+              <span className="px-2 py-0.5 rounded-full bg-surface-2 text-xs font-bold text-text-secondary">
+                {t('domains.finance.txnCount', { count: filtered.length })}
               </span>
             </div>
             {totals.adjustment !== 0 && (
               <span className={clsx('text-xs font-semibold mt-0.5', totals.adjustment >= 0 ? 'text-success' : 'text-danger')}>
-                {totals.adjustment >= 0 ? '+' : ''}{totals.adjustment.toFixed(2)} {currency} adj.
+                {t('domains.finance.adjShort', { amount: `${totals.adjustment >= 0 ? '+' : ''}${formatCurrency(totals.adjustment, currency)}` })}
               </span>
             )}
           </div>
@@ -189,7 +194,7 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
       {isLoading ? (
         <TransactionListSkeleton count={6} />
       ) : grouped.length === 0 ? (
-        <EmptyState icon={<DollarSign size={40} />} title="No transactions found" message="Try adjusting filters or add one above." />
+        <EmptyState icon={<DollarSign size={40} />} title={t('domains.finance.noTransactions')} message={t('domains.finance.noTransactionsHint')} />
       ) : (
         <div className="space-y-6">
           {grouped.map(([date, items]) => {
@@ -207,16 +212,16 @@ export function TransactionsTab({ currency, from, to, today, highlightId, addOpe
               }, 0)
 
             const dateLabel =
-              date === today     ? 'Today' :
-              date === yesterday ? 'Yesterday' :
-              format(new Date(date + 'T12:00:00'), 'EEE, MMM d')
+              date === today     ? t('common.today') :
+              date === yesterday ? t('common.yesterday') :
+              formatDate(new Date(date + 'T12:00:00'), { weekday: 'short', month: 'short', day: 'numeric' })
 
             return (
               <section key={date} className="relative">
                 <div className="flex items-center justify-between mb-2 px-2 sticky top-14 bg-bg/90 backdrop-blur-md py-2 z-10">
-                  <span className="text-[11px] font-bold text-text-muted uppercase tracking-wider">{dateLabel}</span>
+                  <span className="text-xs font-bold text-text-muted uppercase tracking-wider">{dateLabel}</span>
                   <span className={clsx('text-xs font-semibold tabular-nums', dayTotal >= 0 ? 'text-success' : 'text-danger')}>
-                    {dayTotal >= 0 ? '+' : ''}{dayTotal.toFixed(2)} {currency}
+                    {dayTotal >= 0 ? '+' : ''}{formatCurrency(dayTotal, currency)}
                   </span>
                 </div>
                 <div className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-2 lg:space-y-0">

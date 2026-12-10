@@ -7,7 +7,8 @@ import { useAuth } from '../../hooks/useAuth'
 import { getUserLocalDate } from '../../lib/dateUtils'
 import { useAppStore } from '../../store/useAppStore'
 import { haptic } from '../../lib/haptic'
-import type { MessageAttachment } from '../../db/schema'
+import type { MessageAttachment } from '../../types/models'
+import { useTranslation } from '../../i18n'
 
 interface Props {
   attachment: MessageAttachment
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
+  const { t, formatDate } = useTranslation()
   const isOutgoing = isMe ?? isSender ?? false
   const { user } = useAuth()
   const { timezone } = useAppStore()
@@ -27,6 +29,7 @@ export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
 
   const [saved, setSaved] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(false)
 
   const type = attachment.type
   const snapshot = attachment.snapshot || {}
@@ -41,25 +44,26 @@ export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
     try {
       if (type === 'note') {
         await addNote.mutateAsync({
-          title: (snapshot.title as string) || 'Shared Note',
+          title: (snapshot.title as string) || t('domains.messages.sharedNote'),
           content: (snapshot.content as string) || '',
           date: today,
         })
       } else if (type === 'task') {
         await addTask.mutateAsync({
-          title: (snapshot.title as string) || 'Shared Task',
+          title: (snapshot.title as string) || t('domains.messages.sharedTask'),
           priority: Number(snapshot.priority) || 4,
           due_date: (snapshot.date as string) || today,
           date: today,
         })
       } else if (type === 'inbox_item') {
-        await addInboxItem.mutateAsync((snapshot.text as string) || 'Shared Item')
+        await addInboxItem.mutateAsync((snapshot.text as string) || t('domains.messages.sharedItem'))
       }
 
       setSaved(true)
       haptic('success')
     } catch (err) {
       console.error('[Attachment] Failed to save shared item:', err)
+      setSaveError(true)
       haptic('error')
     } finally {
       setSaving(false)
@@ -71,39 +75,39 @@ export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
     switch (type) {
       case 'note':
         return {
-          label: 'Note',
+          label: t('domains.messages.attachmentTypes.note'),
           icon: FileText,
-          title: (snapshot.title as string) || 'Untitled Note',
+          title: (snapshot.title as string) || t('domains.messages.untitledNote'),
           preview: (snapshot.content as string) || '',
-          actionLabel: 'Save to Notes',
-          savedLabel: 'Saved to Notes',
+          actionLabel: t('domains.messages.saveToNotes'),
+          savedLabel: t('domains.messages.savedToNotes'),
         }
       case 'task':
         return {
-          label: 'Task',
+          label: t('domains.messages.attachmentTypes.task'),
           icon: CheckSquare,
-          title: (snapshot.title as string) || 'Untitled Task',
-          preview: snapshot.date ? `Due: ${snapshot.date}` : undefined,
-          actionLabel: 'Add to Tasks',
-          savedLabel: 'Added to Tasks',
+          title: (snapshot.title as string) || t('domains.messages.untitledTask'),
+          preview: snapshot.date ? t('domains.messages.dueDate', { date: formatDate(String(snapshot.date), { dateStyle: 'medium' }) }) : undefined,
+          actionLabel: t('domains.messages.addToTasks'),
+          savedLabel: t('domains.messages.addedToTasks'),
         }
       case 'inbox_item':
         return {
-          label: 'Inbox Item',
+          label: t('domains.messages.attachmentTypes.inbox_item'),
           icon: Inbox,
-          title: (snapshot.text as string) || 'Inbox Idea',
+          title: (snapshot.text as string) || t('domains.messages.inboxIdea'),
           preview: undefined,
-          actionLabel: 'Add to Inbox',
-          savedLabel: 'Added to Inbox',
+          actionLabel: t('domains.messages.addToInbox'),
+          savedLabel: t('domains.messages.addedToInbox'),
         }
       default:
         return {
-          label: 'Attachment',
+          label: t('domains.messages.attachmentTypes.attachment'),
           icon: FileText,
-          title: 'Unsupported attachment',
-          preview: 'Please update the app to view this item.',
-          actionLabel: 'Unsupported',
-          savedLabel: 'Unsupported',
+          title: t('domains.messages.unsupported'),
+          preview: t('domains.messages.unsupportedBody'),
+          actionLabel: t('domains.messages.unsupportedAction'),
+          savedLabel: t('domains.messages.unsupportedAction'),
         }
     }
   })()
@@ -119,13 +123,13 @@ export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
       }`}
     >
       {/* Badge + Type */}
-      <div className="flex items-center justify-between text-[11px] font-medium tracking-wide">
+      <div className="flex items-center justify-between text-xs font-medium tracking-wide">
         <div className="flex items-center gap-1.5 opacity-80">
           <Icon size={12} />
           <span className="uppercase">{config.label}</span>
         </div>
         {typeof snapshot.word_count === 'number' && (
-          <span className="opacity-70 text-[10px]">{snapshot.word_count} words</span>
+          <span className="opacity-70 text-xs">{t('domains.messages.words', { count: snapshot.word_count })}</span>
         )}
       </div>
 
@@ -144,14 +148,17 @@ export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
         <button
           onClick={handleSaveToSelf}
           disabled={saved || saving}
-          className={`w-full py-1.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-98 ${
+          aria-live="polite" className={`w-full py-1.5 px-3 min-h-11 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-98 ${
             saved
               ? 'bg-success/20 text-success border border-success/30 cursor-default'
               : 'bg-accent text-white hover:bg-accent/90 shadow-2xs'
           }`}
         >
           {saving ? (
-            <div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+            <>
+              <div aria-hidden="true" className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+              <span>{t('domains.messages.savingAttachment')}</span>
+            </>
           ) : saved ? (
             <>
               <Check size={13} />
@@ -164,6 +171,9 @@ export function AttachmentBubbleCard({ attachment, isMe, isSender }: Props) {
             </>
           )}
         </button>
+      )}
+      {saveError && !saved && (
+        <p role="alert" className="text-xs text-danger">{t('domains.messages.saveAttachmentFailed')}</p>
       )}
     </div>
   )

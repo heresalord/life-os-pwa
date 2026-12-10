@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom'
 import { Sun, Moon, Flame, Calendar, CheckCircle2 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import { useDailyLogStreak } from '../../hooks/useDailyLogStreak'
+import { useTranslation } from '../../i18n'
 
 export function DailyLogWidget() {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const { selectedDate } = useAppStore()
   const { currentStreak: streak, records } = useDailyLogStreak()
@@ -23,13 +25,13 @@ export function DailyLogWidget() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Calendar size={16} className="text-accent" />
-          <h3 className="text-sm font-semibold text-text">Daily Log</h3>
+          <h3 className="text-sm font-semibold text-text">{t('daily.log.title')}</h3>
         </div>
         
         {/* Streak Badge */}
-        <div className="flex items-center gap-1 bg-warning/10 border border-warning/20 text-warning px-3 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider">
+        <div className="flex items-center gap-1 bg-warning/10 border border-warning/20 text-warning px-3 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider">
           <Flame size={12} className="fill-warning" />
-          <span>{streak} Day Streak</span>
+          <span>{t('daily.streak.days_badge', { count: streak })}</span>
         </div>
       </div>
 
@@ -49,9 +51,9 @@ export function DailyLogWidget() {
           ) : (
             <Sun size={24} className="text-warning mb-2" />
           )}
-          <span className="text-xs font-semibold">Morning Ritual</span>
-          <span className="text-[10px] text-text-muted mt-1 font-medium">
-            {morningComplete ? 'Completed' : 'Start Ritual'}
+          <span className="text-xs font-semibold">{t('daily.log.morning_ritual')}</span>
+          <span className="text-xs text-text-muted mt-1 font-medium">
+            {morningComplete ? t('daily.log.completed') : t('daily.log.start_ritual')}
           </span>
         </button>
 
@@ -69,25 +71,25 @@ export function DailyLogWidget() {
           ) : (
             <Moon size={24} className="text-info mb-2" />
           )}
-          <span className="text-xs font-semibold">Evening Review</span>
-          <span className="text-[10px] text-text-muted mt-1 font-medium">
-            {eveningComplete ? 'Completed' : 'Start Review'}
+          <span className="text-xs font-semibold">{t('daily.log.evening_review')}</span>
+          <span className="text-xs text-text-muted mt-1 font-medium">
+            {eveningComplete ? t('daily.log.completed') : t('daily.log.start_review')}
           </span>
         </button>
       </div>
 
       {/* Footer link to history log */}
-      <div className="flex justify-between items-center pt-3 border-t border-border/50 text-xs">
+      <div className="flex flex-wrap justify-between items-center gap-x-3 pt-3 border-t border-border/50 text-xs">
         <span className="text-text-muted">
-          {morningComplete && eveningComplete 
-            ? '✨ Full log complete!' 
-            : 'Log both rituals to build streak'}
+          {morningComplete && eveningComplete
+            ? t('daily.log.full_complete')
+            : t('daily.log.both_rituals_hint')}
         </span>
         <button
           onClick={() => navigate('/day/history')}
-          className="text-accent font-semibold hover:underline"
+          className="text-accent font-semibold hover:underline min-h-11 inline-flex items-center text-right"
         >
-          View History & Heatmap
+          {t('daily.log.view_history')}
         </button>
       </div>
     </div>

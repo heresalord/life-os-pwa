@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Lock, Unlock, X, Delete } from 'lucide-react'
 import { verifyPin } from '../../hooks/useNoteMutations'
+import { useTranslation } from '../../i18n'
 
 const PIN_LENGTH = 4
 
 function PinDots({ length, filled }: { length: number; filled: number }) {
+  const { t } = useTranslation()
   return (
-    <div className="flex items-center justify-center gap-3">
+    <div role="img" aria-label={t('core.notes.pin_progress', { count: filled })} className="flex items-center justify-center gap-3">
       {Array.from({ length }).map((_, i) => (
         <div
           key={i}
@@ -21,6 +23,7 @@ function PinDots({ length, filled }: { length: number; filled: number }) {
 }
 
 function Keypad({ onDigit, onDelete }: { onDigit: (d: string) => void; onDelete: () => void }) {
+  const { t, formatNumber } = useTranslation()
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del']
   return (
     <div className="grid grid-cols-3 gap-3 w-full max-w-[260px] mx-auto">
@@ -31,6 +34,7 @@ function Keypad({ onDigit, onDelete }: { onDigit: (d: string) => void; onDelete:
             <button
               key={i}
               type="button"
+              aria-label={t('core.notes.pin_delete_digit')}
               onClick={onDelete}
               className="h-14 rounded-2xl flex items-center justify-center text-text-secondary hover:bg-surface-2 active:scale-95 transition-all"
             >
@@ -42,10 +46,11 @@ function Keypad({ onDigit, onDelete }: { onDigit: (d: string) => void; onDelete:
           <button
             key={i}
             type="button"
+            aria-label={t('core.notes.pin_digit', { digit: formatNumber(Number(k)) })}
             onClick={() => onDigit(k)}
             className="h-14 rounded-2xl bg-surface-2 border border-border/60 text-lg font-semibold text-text hover:bg-surface-3 active:scale-95 transition-all"
           >
-            {k}
+            {formatNumber(Number(k))}
           </button>
         )
       })}
@@ -70,6 +75,7 @@ export function NotePinSetModal({
   onSet: (pin: string) => Promise<void>
   onRemove?: () => Promise<void>
 }) {
+  const { t } = useTranslation()
   const [stage, setStage] = useState<'enter' | 'confirm'>('enter')
   const [pin, setPin] = useState('')
   const [confirmPin, setConfirmPin] = useState('')
@@ -99,9 +105,9 @@ export function NotePinSetModal({
       } else {
         if (next === pin) {
           setSaving(true)
-          onSet(next).then(onClose).catch(() => setError('Something went wrong. Try again.')).finally(() => setSaving(false))
+          onSet(next).then(onClose).catch(() => setError(t('core.notes.pin_error'))).finally(() => setSaving(false))
         } else {
-          setError("PINs didn't match — try again.")
+          setError(t('core.notes.pin_mismatch'))
           setTimeout(() => { setConfirmPin(''); setStage('enter'); setPin('') }, 700)
         }
       }
@@ -122,31 +128,32 @@ export function NotePinSetModal({
           <div className="flex items-center justify-between mb-6">
             <Dialog.Title className="text-base font-medium text-text flex items-center gap-2">
               <Lock size={16} className="text-accent" />
-              {hasExistingPin ? 'Change PIN' : 'Lock with PIN'}
+              {hasExistingPin ? t('core.notes.pin_change') : t('core.notes.pin_lock')}
             </Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text"><X size={18} /></Dialog.Close>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg"><X size={18} /></Dialog.Close>
           </div>
 
           <div className="space-y-6">
             <div className="text-center space-y-1">
               <p className="text-sm text-text-secondary">
-                {stage === 'enter' ? 'Enter a 4-digit PIN' : 'Confirm your PIN'}
+                {stage === 'enter' ? t('core.notes.pin_enter_new') : t('core.notes.pin_confirm')}
               </p>
-              {error && <p className="text-xs text-danger font-medium">{error}</p>}
+              <p className="text-xs text-text-muted leading-relaxed">{t('core.notes.pin_casual_notice')}</p>
+              {error && <p role="alert" className="text-xs text-danger font-medium">{error}</p>}
             </div>
 
             <PinDots length={PIN_LENGTH} filled={current.length} />
 
             <Keypad onDigit={handleDigit} onDelete={handleDelete} />
 
-            {saving && <p className="text-center text-xs text-text-muted">Saving…</p>}
+            {saving && <p role="status" className="text-center text-xs text-text-muted">{t('core.common.saving')}</p>}
 
             {hasExistingPin && onRemove && (
               <button
                 onClick={() => { onRemove().then(onClose) }}
                 className="w-full py-2.5 text-sm font-medium text-danger hover:bg-danger/10 rounded-xl transition-colors flex items-center justify-center gap-2"
               >
-                <Unlock size={14} /> Remove PIN Lock
+                <Unlock size={14} /> {t('core.notes.pin_remove')}
               </button>
             )}
           </div>
@@ -173,6 +180,7 @@ export function NotePinUnlockModal({
   onUnlocked: () => void
   onClose: () => void
 }) {
+  const { t } = useTranslation()
   const [pin, setPin] = useState('')
   const [error, setError] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -215,16 +223,19 @@ export function NotePinUnlockModal({
               <Lock size={16} className="text-accent flex-shrink-0" />
               <span className="truncate">{noteTitle}</span>
             </Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text flex-shrink-0"><X size={18} /></Dialog.Close>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text flex-shrink-0 min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg"><X size={18} /></Dialog.Close>
           </div>
 
           <div className="space-y-6">
-            <p className="text-sm text-text-secondary text-center">Enter PIN to unlock</p>
+            <div className="space-y-1 text-center">
+              <p className="text-sm text-text-secondary">{t('core.notes.pin_unlock_prompt')}</p>
+              <p className="text-xs text-text-muted leading-relaxed">{t('core.notes.pin_casual_notice')}</p>
+            </div>
 
             <div ref={shakeRef} className={error ? 'animate-[shake_0.4s_ease-in-out]' : ''}>
               <PinDots length={PIN_LENGTH} filled={pin.length} />
             </div>
-            {error && <p className="text-center text-xs text-danger font-medium">Incorrect PIN</p>}
+            {error && <p role="alert" className="text-center text-xs text-danger font-medium">{t('core.notes.pin_incorrect')}</p>}
 
             <Keypad onDigit={handleDigit} onDelete={handleDelete} />
           </div>

@@ -1,12 +1,11 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
 import { useAuth } from './useAuth'
-import { enqueueOutboxItem } from '../lib/sync'
 import { QK } from '../lib/queryKeys'
 import { calculateDayScore } from '../lib/scoreUtils'
+import { selectRows, upsertRow } from '../lib/online'
+import type { DailyRecord, Task } from '../types/models'
 
 export function useDailyRecord(date: string) {
-  const db = useDb()
   const { user } = useAuth()
   const qc = useQueryClient()
 
@@ -15,19 +14,21 @@ export function useDailyRecord(date: string) {
     enabled: !!user,
     staleTime: 30_000,
     queryFn: async () => {
-      const local = await db.daily_records.where('date').equals(date).first()
-      if (!local || (local as { deleted_at?: string | null }).deleted_at) return null
-      return local
+      const records = await selectRows<DailyRecord>('daily_records', user!.id, q =>
+        q.eq('date', date).order('updated_at', { ascending: false }),
+      )
+      return records[0] ?? null
     },
   })
 
   const upsert = useMutation({
     mutationFn: async (payload: Record<string, unknown>) => {
-      if (!user) return
-      const existing = await db.daily_records.where('date').equals(date).first()
-      const tasks = (await db.tasks.where('date').equals(date).toArray()).filter(
-        t => !(t as { deleted_at?: string | null }).deleted_at
-      )
+      if (!user) throw new Error('User not authenticated')
+      const [records, tasks] = await Promise.all([
+        selectRows<DailyRecord>('daily_records', user.id, q => q.eq('date', date)),
+        selectRows<Task>('tasks', user.id, q => q.eq('date', date)),
+      ])
+      const existing = records[0] ?? null
 
       const mood =
         payload.mood !== undefined ? (payload.mood as number | null) : (existing?.mood ?? null)
@@ -40,35 +41,26 @@ export function useDailyRecord(date: string) {
           ? (payload.energy_pm as number | null)
           : (existing?.energy_pm ?? null)
       const score = calculateDayScore(tasks, mood, energy_am, energy_pm)
-      const now = new Date().toISOString()
 
-      const record = {
-        ...(existing ?? {}),
-        ...payload,
-        id: existing?.id ?? crypto.randomUUID(),
-        user_id: user.id,
-        date,
-        day_score: score,
-        updated_at: now,
-        created_at: existing?.created_at ?? now,
-      }
-
-      await db.transaction('rw', [db.daily_records, db.outbox], async () => {
-        await db.daily_records.put(record as Parameters<typeof db.daily_records.put>[0])
-        await enqueueOutboxItem(
-          db,
-          'daily_records',
-          existing ? 'update' : 'insert',
-          record.id,
-          record,
-          existing?.updated_at || null
-        )
-      })
-      return record
+      // Natural-key upsert on (user_id, date).
+      return upsertRow<DailyRecord>(
+        'daily_records',
+        {
+          ...(existing ?? {}),
+          ...payload,
+          user_id: user.id,
+          date,
+          day_score: score,
+          deleted_at: null,
+          updated_at: new Date().toISOString(),
+        } as Record<string, unknown>,
+        'user_id,date',
+      )
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: QK.dailyRecord(date, user?.id ?? '') })
       qc.invalidateQueries({ queryKey: QK.dailyRecordsRangeAll() })
+      qc.invalidateQueries({ queryKey: QK.dailyRecordsAll() })
     },
   })
 

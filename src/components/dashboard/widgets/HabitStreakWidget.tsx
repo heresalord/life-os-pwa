@@ -6,6 +6,7 @@ import { startOfWeek, endOfWeek, eachDayOfInterval, format, differenceInCalendar
 import { triggerConfetti } from '../../ui/Confetti'
 import { haptic } from '../../../lib/haptic'
 import clsx from 'clsx'
+import { useTranslation } from '../../../i18n'
 
 // A missed day freezes (becomes permanently uneditable) once this many days
 // have passed without a check-in — keeps the habit log honest instead of
@@ -13,6 +14,7 @@ import clsx from 'clsx'
 const FREEZE_AFTER_DAYS = 3
 
 export function HabitStreakWidget() {
+  const { t, formatDate } = useTranslation()
   const navigate = useNavigate()
   const { data: goals = [], isLoading: loadingGoals } = useGoalsQuery('active')
   const { data: habitLogs = [], isLoading: loadingLogs } = useHabitLogsQuery()
@@ -52,15 +54,15 @@ export function HabitStreakWidget() {
   return (
     <div
       onClick={() => navigate('/goals')}
-      className="bg-surface border border-border rounded-2xl p-4.5 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
+      className="bg-surface border border-border rounded-[20px] p-4 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Flame size={15} className="text-accent group-hover:scale-110 transition-transform" />
-          <span className="font-semibold text-text uppercase tracking-wider text-[11px]">Habit Streak Grid</span>
+          <span className="font-semibold text-text uppercase tracking-wider text-xs">{t('daily.goals.habit_grid')}</span>
         </div>
-        <span className="text-[10px] text-text-muted">Week View</span>
+        <span className="text-xs text-text-muted">{t('daily.goals.week_view')}</span>
       </div>
 
       {/* Habits */}
@@ -71,8 +73,8 @@ export function HabitStreakWidget() {
           </div>
         ) : habits.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full py-4 text-center text-text-muted">
-            <p className="text-xs italic">No active habits yet 🔥</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Tap to set up a habit goal</p>
+            <p className="text-xs italic">{t('daily.goals.no_habits_yet')}</p>
+            <p className="text-xs opacity-75 mt-0.5">{t('daily.goals.setup_habit')}</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -80,8 +82,8 @@ export function HabitStreakWidget() {
               <div key={h.id} className="space-y-2 border-b border-border/20 last:border-0 pb-2 last:pb-0">
                 <div className="flex items-baseline justify-between text-xs">
                   <span className="text-text-secondary font-medium truncate max-w-[70%]">{h.name}</span>
-                  <span className="text-[10px] text-warning font-semibold flex items-center gap-1 flex-shrink-0">
-                    <Flame size={10} className="fill-warning" />{h.habit_streak}d
+                  <span className="text-xs text-warning font-semibold flex items-center gap-1 flex-shrink-0">
+                    <Flame size={10} className="fill-warning" />{t('daily.streak.compact', { count: h.habit_streak })}
                   </span>
                 </div>
 
@@ -98,7 +100,7 @@ export function HabitStreakWidget() {
                     const isComplete     = log?.value === 1
                     const isExplicitFail = log?.value === 0
                     const isMissed       = isPast && log === undefined
-                    const label          = format(d, 'eeeeee')[0]
+                    const label          = formatDate(d, { weekday: 'narrow' })
 
                     return (
                       <button
@@ -107,7 +109,7 @@ export function HabitStreakWidget() {
                         disabled={isFuture || isFrozen}
                         onClick={(e) => handleHabitToggle(e, h.id, dateStr, log?.value, isFrozen)}
                         className={clsx(
-                          "flex flex-col items-center justify-center py-2 rounded-lg border text-[9px] font-bold transition-all aspect-square relative select-none",
+                          "flex flex-col items-center justify-center py-2 rounded-lg border text-xs font-bold transition-all aspect-square relative select-none",
                           isFuture && "bg-transparent border-transparent cursor-default opacity-40",
                           isFrozen && "bg-surface-2/60 border-border/40 text-text-muted cursor-not-allowed opacity-60",
                           isComplete && "bg-success/20 border-success/40 text-success shadow-[0_0_4px_rgba(34,197,94,0.2)]",
@@ -115,16 +117,27 @@ export function HabitStreakWidget() {
                           (!log && isTodayDate) && "bg-surface-2 border-accent text-text-muted ring-1.5 ring-accent ring-offset-1 ring-offset-bg",
                           (!log && !isPast && !isTodayDate && !isFuture) && "bg-surface-2 border-border/80 text-text-muted hover:border-text-secondary hover:text-text"
                         )}
-                        title={`${format(d, 'do MMM')}: ${
-                          isFrozen ? 'Missed — too long ago to change' :
-                          isComplete ? 'Checked (Tap to change)' :
-                          isExplicitFail ? 'Failed (Tap to reset)' :
-                          isMissed ? 'Missed (Tap to check in)' :
-                          isTodayDate ? 'Today (Tap to check in)' : 'Scheduled'
+                        aria-pressed={isComplete}
+                        aria-label={t('daily.goals.habit_day_label', {
+                          habit: h.name,
+                          date: formatDate(d, { weekday: 'long', day: 'numeric', month: 'long' }),
+                          status: isFrozen ? t('daily.goals.habit_day_frozen')
+                            : isComplete ? t('daily.goals.habit_day_checked')
+                            : isExplicitFail ? t('daily.goals.habit_day_failed')
+                            : isMissed ? t('daily.goals.habit_day_missed')
+                            : isTodayDate ? t('daily.goals.habit_day_today')
+                            : t('daily.goals.habit_day_scheduled'),
+                        })}
+                        title={`${formatDate(d, { day: 'numeric', month: 'short' })}: ${
+                          isFrozen ? t('daily.goals.habit_day_frozen') :
+                          isComplete ? t('daily.goals.habit_day_checked') :
+                          isExplicitFail ? t('daily.goals.habit_day_failed') :
+                          isMissed ? t('daily.goals.habit_day_missed') :
+                          isTodayDate ? t('daily.goals.habit_day_today') : t('daily.goals.habit_day_scheduled')
                         }`}
                       >
-                        <span className="uppercase text-[8px] opacity-60 mb-0.5">{label}</span>
-                        <span className="text-[10px] leading-none">
+                        <span className="uppercase text-xs opacity-60 mb-0.5">{label}</span>
+                        <span className="text-xs leading-none">
                           {isFrozen ? <Lock size={9} className="mx-auto" /> : isComplete ? '✓' : (isExplicitFail || isMissed) ? '✗' : '·'}
                         </span>
                       </button>

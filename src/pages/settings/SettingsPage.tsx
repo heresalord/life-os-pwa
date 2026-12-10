@@ -3,13 +3,10 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { useUserSettings } from '../../hooks/useUserSettings'
 import { exportAllDataToJson, exportTableCSV, importAllDataFromJson } from '../../lib/exportUtils'
-import { useDb } from '../../db/DbContext'
 import { useAppStore } from '../../store/useAppStore'
 import { ALL_NAV_OPTIONS } from '../../lib/constants'
 import { useTranslation } from '../../i18n'
 import { haptic } from '../../lib/haptic'
-import { useSyncStore } from '../../store/useSyncStore'
-import { retryBlockedItems, exportOfflineQueue } from '../../lib/sync'
 import {
   User,
   Palette,
@@ -37,7 +34,7 @@ import {
   Globe,
   ShieldCheck,
   Key,
-  RefreshCw,
+  Bot,
 } from 'lucide-react'
 import { ACCENT_PRESETS, type AccentPreset } from '../../lib/colorUtils'
 import {
@@ -50,50 +47,60 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { RecoveryKeyModal } from '../../components/auth/RecoveryKeyModal'
 import { useRecoveryKeyStatus } from '../../hooks/useRecoveryKeyStatus'
 import clsx from 'clsx'
+import { ConnectedAgents } from './ConnectedAgents'
+import { showToast } from '../../lib/toast'
 
 // ── iOS Toggle Component ───────────────────────────────────────────────────────
 const Toggle = ({
   checked,
   onChange,
   disabled,
+  label,
 }: {
   checked: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
+  label?: string
 }) => {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       disabled={disabled}
       onClick={() => {
         haptic('light')
         onChange(!checked)
       }}
-      className={clsx(
-        'w-11 h-6 rounded-full p-0.5 transition-colors focus:outline-none relative inline-flex items-center flex-shrink-0 disabled:opacity-50 cursor-pointer',
-        checked ? 'bg-success' : 'bg-surface-2 border border-border/80'
-      )}
+      className="w-11 min-h-[44px] relative inline-flex items-center flex-shrink-0 disabled:opacity-50 cursor-pointer"
     >
       <span
+        aria-hidden="true"
         className={clsx(
-          'w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out transform',
-          checked ? 'translate-x-5' : 'translate-x-0'
+          'w-11 h-6 rounded-full p-0.5 transition-colors inline-flex items-center',
+          checked ? 'bg-success' : 'bg-surface-2 border border-border/80'
         )}
-      />
+      >
+        <span
+          className={clsx(
+            'w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out transform',
+            checked ? 'translate-x-5' : 'translate-x-0'
+          )}
+        />
+      </span>
     </button>
   )
 }
 
 const supabaseAny = supabase as any
 
-const PUSH_ERROR_MESSAGES: Record<string, string> = {
-  no_vapid_key: 'Push notifications are not configured for this app.',
-  no_sw_support: 'Your browser does not support push notifications.',
-  permission_denied: 'Notification permission was denied. Enable it in your browser settings.',
-  sw_failed: 'Failed to register the service worker. Try refreshing.',
-  unknown: 'Something went wrong enabling notifications.',
+const PUSH_ERROR_KEYS: Record<string, string> = {
+  no_vapid_key: 'shell.settings.push_no_vapid',
+  no_sw_support: 'shell.settings.push_no_support',
+  permission_denied: 'shell.settings.push_denied',
+  sw_failed: 'shell.settings.push_sw_failed',
+  unknown: 'shell.settings.push_unknown',
 }
 
 // ── Category Editor ─────────────────────────────────────────────────────────
@@ -107,6 +114,9 @@ function CategoryEditor({
   onChange: (cats: string[]) => void
 }) {
   const [input, setInput] = useState('')
+  const { t } = useTranslation()
+  const inputId = `category-${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+  const categoryLabel = (cat: string) => t(`shell.settings.categories.${cat}`, cat)
   const add = () => {
     const val = input.trim().toLowerCase()
     if (!val || categories.includes(val)) return
@@ -120,7 +130,7 @@ function CategoryEditor({
   }
   return (
     <div className="space-y-2.5">
-      <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider">
+      <label htmlFor={inputId} className="block text-xs font-bold text-text-muted uppercase tracking-wider">
         {label}
       </label>
       <div className="flex flex-wrap gap-1.5 min-h-[36px]">
@@ -129,11 +139,12 @@ function CategoryEditor({
             key={cat}
             className="inline-flex items-center gap-1.5 px-3 py-1 bg-surface-2 border border-border/80 rounded-full text-xs font-medium text-text capitalize shadow-2xs"
           >
-            {cat}
+            {categoryLabel(cat)}
             <button
               type="button"
+              aria-label={t('shell.settings.remove_category', { category: categoryLabel(cat) })}
               onClick={() => remove(cat)}
-              className="text-text-muted hover:text-danger active:scale-90 transition-all cursor-pointer"
+              className="text-text-muted hover:text-danger active:scale-90 transition-all cursor-pointer min-w-[44px] min-h-[44px] -my-2 -mr-2 flex items-center justify-center"
             >
               <X size={12} />
             </button>
@@ -142,20 +153,22 @@ function CategoryEditor({
       </div>
       <div className="flex gap-2 pt-1">
         <input
+          id={inputId}
           type="text"
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && (e.preventDefault(), add())}
-          placeholder="New category…"
-          className="flex-1 bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3.5 py-2 text-xs sm:text-sm text-text placeholder-text-muted focus:outline-none transition-all"
+          placeholder={t('shell.settings.new_category')}
+          className="flex-1 bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3.5 py-2 text-xs sm:text-sm text-text placeholder-text-muted transition-all"
         />
         <button
           type="button"
+          aria-label={t('shell.settings.add_category')}
           onClick={add}
-          className="px-3 py-2 bg-accent/15 text-accent font-semibold rounded-xl hover:bg-accent/25 active:scale-95 transition-all cursor-pointer flex items-center gap-1 text-xs"
+          className="px-3 py-2 min-h-[44px] bg-accent/15 text-accent font-semibold rounded-xl hover:bg-accent/25 active:scale-95 transition-all cursor-pointer flex items-center gap-1 text-xs"
         >
           <Plus size={15} />
-          <span>Add</span>
+          <span>{t('common.add')}</span>
         </button>
       </div>
     </div>
@@ -163,14 +176,15 @@ function CategoryEditor({
 }
 
 // ── Tab Types ───────────────────────────────────────────────────────────────
-type Tab = 'profile' | 'appearance' | 'notifications' | 'finance' | 'data'
+type Tab = 'profile' | 'appearance' | 'notifications' | 'finance' | 'data' | 'agents'
 
-const TABS: { id: Tab; label: string; icon: React.FC<any> }[] = [
-  { id: 'profile', label: 'Profile', icon: User },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'notifications', label: 'Alerts', icon: Bell },
-  { id: 'finance', label: 'Finance', icon: DollarSign },
-  { id: 'data', label: 'Data', icon: Database },
+const TABS: { id: Tab; labelKey: string; icon: React.FC<any> }[] = [
+  { id: 'profile', labelKey: 'shell.settings.tab_profile', icon: User },
+  { id: 'appearance', labelKey: 'shell.settings.tab_appearance', icon: Palette },
+  { id: 'notifications', labelKey: 'shell.settings.tab_alerts', icon: Bell },
+  { id: 'finance', labelKey: 'shell.settings.tab_finance', icon: DollarSign },
+  { id: 'data', labelKey: 'shell.settings.tab_data', icon: Database },
+  { id: 'agents', labelKey: 'shell.settings.tab_agents', icon: Bot },
 ]
 
 // ── Section Helpers ─────────────────────────────────────────────────────────
@@ -194,11 +208,11 @@ const SettingRow = ({
   <div
     onClick={onClick}
     className={clsx(
-      'flex items-center justify-between gap-3.5 px-4 py-3.5 transition-colors',
+      'flex items-center justify-between gap-3 px-3.5 py-3 transition-colors',
       onClick ? 'hover:bg-surface-2/60 active:bg-surface-2 cursor-pointer' : ''
     )}
   >
-    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+    <div className="flex items-center gap-3 min-w-0 flex-1">
       {Icon && (
         <div
           className={clsx(
@@ -211,8 +225,8 @@ const SettingRow = ({
         </div>
       )}
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold text-text truncate">{label}</p>
-        {sub && <p className="text-xs text-text-muted mt-0.5 leading-relaxed truncate">{sub}</p>}
+        <p className="text-[14px] font-semibold text-text break-words">{label}</p>
+        {sub && <p className="text-xs text-text-muted mt-0.5 leading-snug break-words">{sub}</p>}
       </div>
     </div>
     {children && <div className="shrink-0">{children}</div>}
@@ -228,7 +242,7 @@ const SectionGroup = ({
 }) => (
   <div className="space-y-1.5">
     {title && (
-      <span className="px-2 text-[11px] font-bold tracking-wider uppercase text-text-muted">
+      <span className="px-2 text-xs font-bold tracking-wider uppercase text-text-muted">
         {title}
       </span>
     )}
@@ -240,9 +254,8 @@ const SectionGroup = ({
 
 // ── Main SettingsPage Component ─────────────────────────────────────────────
 export function SettingsPage() {
-  const db = useDb()
   const { user, refreshProfile } = useAuth()
-  const { data: settings, upsert } = useUserSettings()
+  const { data: settings, upsert, isLoading: settingsLoading } = useUserSettings()
   const {
     theme,
     setTheme,
@@ -255,15 +268,14 @@ export function SettingsPage() {
     autoTheme,
     setAutoTheme,
   } = useAppStore()
-  const { t, locale, setLocale } = useTranslation()
+  const { t, locale, setLocale, formatNumber, formatTime, formatPercent } = useTranslation()
+  const languageChangedRef = useRef(false)
+  const accountLocaleAppliedRef = useRef(false)
 
   const [activeTab, setActiveTab] = useState<Tab>('profile')
   const [saving, setSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false)
-  const [showClearCacheConfirm, setShowClearCacheConfirm] = useState(false)
-  const { isOnline, isSyncing, pendingCount, blockedCount, lastError } = useSyncStore()
-  const [retryingSync, setRetryingSync] = useState(false)
 
   // ── Profile
   const [displayName, setDisplayName] = useState('')
@@ -342,6 +354,10 @@ export function SettingsPage() {
       setNightTime(settings.night_reminder_time?.slice(0, 5) || '21:00')
       if (settings.accent_color && !accentColor) setAccentColor(settings.accent_color)
       const settingsAny = settings as any
+      if (!accountLocaleAppliedRef.current && !languageChangedRef.current && settingsAny.locale) {
+        accountLocaleAppliedRef.current = true
+        if (settingsAny.locale !== locale) setLocale(settingsAny.locale)
+      }
       if (settingsAny.auto_theme && autoTheme === 'off' && settingsAny.auto_theme !== 'off') {
         setAutoTheme(settingsAny.auto_theme)
       }
@@ -379,10 +395,6 @@ export function SettingsPage() {
           .from('user_profiles')
           .update({ display_name: displayName })
           .eq('id', user.id)
-        const cached = await db.user_profiles.get(user.id)
-        if (cached) {
-          await db.user_profiles.put({ ...cached, display_name: displayName })
-        }
         await refreshProfile()
       }
       await upsert.mutateAsync({
@@ -396,6 +408,7 @@ export function SettingsPage() {
         night_reminder_time: nightTime + ':00',
         notification_preferences: prefs,
         auto_theme: autoTheme,
+        locale,
         ...overrides,
       } as any)
       setSaveSuccess(true)
@@ -431,12 +444,12 @@ export function SettingsPage() {
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault()
     haptic('light')
-    if (newPassword.length < 6) {
-      setPasswordMsg({ text: 'Password must be at least 6 characters', type: 'error' })
+    if (newPassword.length < 12) {
+      setPasswordMsg({ text: t('shell.settings.password_min', { count: 12 }), type: 'error' })
       return
     }
     if (newPassword !== confirmPassword) {
-      setPasswordMsg({ text: 'Passwords do not match', type: 'error' })
+      setPasswordMsg({ text: t('shell.settings.passwords_mismatch'), type: 'error' })
       return
     }
     setUpdatingPassword(true)
@@ -445,16 +458,18 @@ export function SettingsPage() {
       const { error } = await supabase.auth.updateUser({ password: newPassword })
       if (error) {
         haptic('error')
-        setPasswordMsg({ text: error.message, type: 'error' })
+        console.error('[Settings] password update failed:', error)
+        setPasswordMsg({ text: /same password|different/i.test(error.message) ? t('shell.errors.same_password') : /at least \d+/i.test(error.message) ? t('shell.settings.password_min', { count: Number(error.message.match(/\d+/)?.[0] ?? 12) }) : t('shell.settings.password_update_failed'), type: 'error' })
       } else {
         haptic('success')
-        setPasswordMsg({ text: '✓ Password updated successfully!', type: 'success' })
+        setPasswordMsg({ text: t('shell.settings.password_updated'), type: 'success' })
         setNewPassword('')
         setConfirmPassword('')
       }
     } catch (err: any) {
       haptic('error')
-      setPasswordMsg({ text: err.message || 'Failed to update password', type: 'error' })
+      console.error('[Settings] password update failed:', err)
+      setPasswordMsg({ text: t('shell.settings.password_update_failed'), type: 'error' })
     } finally {
       setUpdatingPassword(false)
     }
@@ -463,13 +478,7 @@ export function SettingsPage() {
   const handleSignOut = async () => {
     haptic('error')
     await supabase.auth.signOut()
-    await db.delete()
     window.location.href = '/signin'
-  }
-
-  const handleClearCache = () => {
-    haptic('error')
-    db.delete().then(() => window.location.reload())
   }
 
   const handleTogglePush = async () => {
@@ -484,7 +493,7 @@ export function SettingsPage() {
       } else {
         const result = await subscribeToPush(user.id)
         if (result.ok) setPushEnabled(true)
-        else setPushError(PUSH_ERROR_MESSAGES[result.reason] ?? PUSH_ERROR_MESSAGES.unknown)
+        else setPushError(t(PUSH_ERROR_KEYS[result.reason] ?? PUSH_ERROR_KEYS.unknown))
       }
     } finally {
       setPushLoading(false)
@@ -509,22 +518,20 @@ export function SettingsPage() {
         'data',
       ]
       if (!knownKeys.some(k => k in parsed))
-        throw new Error("Doesn't look like a valid Kairo backup file.")
+        throw new Error('invalid-backup')
 
-      // Restore locally into Dexie and enqueue outbox upserts for cloud sync
-      const { totalImported } = await importAllDataFromJson(db, parsed, user.id)
+      // Restore directly into Supabase
+      const { totalImported } = await importAllDataFromJson(parsed, user.id)
       haptic('success')
       setImportResult({
         ok: true,
-        message: navigator.onLine
-          ? `Imported ${totalImported} records and queued for cloud sync. Reload to see your data.`
-          : `Imported ${totalImported} records locally. They will sync to the cloud when you reconnect.`,
+        message: t('shell.settings.imported_online', { count: totalImported }),
       })
     } catch (err) {
       haptic('error')
       setImportResult({
         ok: false,
-        message: err instanceof Error ? err.message : 'Import failed.',
+        message: err instanceof Error && err.message === 'invalid-backup' ? t('shell.settings.import_invalid') : t('shell.settings.import_failed'),
       })
     } finally {
       setImporting(false)
@@ -534,15 +541,15 @@ export function SettingsPage() {
 
   // ── Render Tabs ───────────────────────────────────────────────────────────
   const renderProfile = () => (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-4 animate-in fade-in duration-200">
       {/* Account Info Group */}
-      <SectionGroup title="Account Info">
+      <SectionGroup title={t('shell.settings.account_info')}>
         <SettingRow
           icon={User}
           iconBg="bg-accent/15"
           iconColor="text-accent"
-          label="Display Name"
-          sub="Name used in greeting and sharing"
+          label={t('shell.settings.display_name')}
+          sub={t('shell.settings.display_name_sub')}
         >
           <input
             type="text"
@@ -550,8 +557,9 @@ export function SettingsPage() {
             onChange={e => setDisplayName(e.target.value)}
             onBlur={() => saveSettings()}
             onKeyDown={e => e.key === 'Enter' && saveSettings()}
-            className="w-40 sm:w-48 bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-1.5 text-xs sm:text-sm font-semibold text-text focus:outline-none text-right transition-all"
-            placeholder="Your name"
+            className="w-32 sm:w-48 bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-1.5 text-xs sm:text-sm font-semibold text-text text-right transition-all"
+            placeholder={t('shell.settings.your_name')}
+            aria-label={t('shell.settings.display_name')}
           />
         </SettingRow>
 
@@ -559,8 +567,8 @@ export function SettingsPage() {
           icon={LogOut}
           iconBg="bg-danger/10"
           iconColor="text-danger"
-          label="Sign Out"
-          sub={user?.email || 'Signed in user'}
+          label={t('more.sign_out')}
+          sub={user?.email || t('shell.settings.signed_in_user')}
         >
           <button
             type="button"
@@ -568,15 +576,15 @@ export function SettingsPage() {
               haptic('error')
               setShowSignOutConfirm(true)
             }}
-            className="px-3 py-1.5 bg-danger/10 text-danger text-xs font-semibold rounded-xl hover:bg-danger/15 active:scale-95 transition-all border border-danger/20 cursor-pointer"
+            className="px-3 py-1.5 min-h-[44px] bg-danger/10 text-danger text-xs font-semibold rounded-xl hover:bg-danger/15 active:scale-95 transition-all border border-danger/20 cursor-pointer"
           >
-            Sign Out
+            {t('more.sign_out')}
           </button>
         </SettingRow>
       </SectionGroup>
 
       {/* Security & Recovery Group */}
-      <SectionGroup title="Security & Recovery">
+      <SectionGroup title={t('shell.settings.security_recovery')}>
         <div className="p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -584,25 +592,24 @@ export function SettingsPage() {
                 <Key size={16} />
               </div>
               <div>
-                <p className="text-sm font-semibold text-text">Master Recovery Key</p>
-                <p className="text-xs text-text-muted">Zero-email emergency account restore phrase</p>
+                <p className="text-sm font-semibold text-text">{t('shell.recovery.title')}</p>
+                <p className="text-xs text-text-muted">{t('shell.settings.recovery_sub')}</p>
               </div>
             </div>
             <span
               className={clsx(
-                'text-[9px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border',
+                'text-xs font-bold uppercase tracking-wide px-2.5 py-1 rounded-full border whitespace-nowrap shrink-0',
                 isRecoveryVerified
                   ? 'bg-success/10 text-success border-success/20'
                   : 'bg-warning/10 text-warning border-warning/20 animate-pulse'
               )}
             >
-              {isRecoveryVerified ? 'Verified ✓' : 'Action Required'}
+              {isRecoveryVerified ? t('shell.settings.verified_check') : t('shell.profile.action_required')}
             </span>
           </div>
 
           <p className="text-xs text-text-secondary leading-relaxed">
-            Your 12-word recovery key allows you to reset your password and restore access at any
-            time without relying on external email verification.
+            {t('shell.settings.recovery_body')}
           </p>
 
           <button
@@ -621,12 +628,12 @@ export function SettingsPage() {
             {isRecoveryVerified ? (
               <>
                 <ShieldCheck size={14} className="text-success" />
-                <span>View & Verify Recovery Key</span>
+                <span>{t('shell.settings.view_verify_recovery')}</span>
               </>
             ) : (
               <>
                 <AlertTriangle size={14} className="text-warning" />
-                <span>Backup & Verify Recovery Key</span>
+                <span>{t('shell.settings.backup_verify_recovery')}</span>
               </>
             )}
           </button>
@@ -634,10 +641,11 @@ export function SettingsPage() {
       </SectionGroup>
 
       {/* Password Update Group */}
-      <SectionGroup title="Change Password">
+      <SectionGroup title={t('shell.settings.change_password')}>
         <form onSubmit={handleUpdatePassword} className="p-4 sm:p-5 space-y-3">
           {passwordMsg && (
             <div
+              role={passwordMsg.type === 'error' ? 'alert' : 'status'}
               className={clsx(
                 'p-3 rounded-xl text-xs border flex items-center gap-2 animate-in fade-in',
                 passwordMsg.type === 'error'
@@ -655,40 +663,45 @@ export function SettingsPage() {
           )}
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1">
-              New Password
+            <label htmlFor="settings-new-password" className="block text-xs font-bold uppercase tracking-wider text-text-muted mb-1">
+              {t('shell.settings.new_password')}
             </label>
             <input
+              id="settings-new-password"
               type="password"
-              minLength={6}
+              autoComplete="new-password"
+              minLength={12}
               value={newPassword}
               onChange={e => setNewPassword(e.target.value)}
-              placeholder="Min. 6 characters"
-              className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3.5 py-2 text-sm text-text focus:outline-none transition-all"
+              placeholder={t('shell.auth.min_chars', { count: 12 })}
+              className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3.5 py-2 text-sm text-text transition-all"
             />
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1">
-              Confirm Password
+            <label htmlFor="settings-confirm-password" className="block text-xs font-bold uppercase tracking-wider text-text-muted mb-1">
+              {t('shell.settings.confirm_password')}
             </label>
             <input
+              id="settings-confirm-password"
               type="password"
-              minLength={6}
+              autoComplete="new-password"
+              minLength={12}
               value={confirmPassword}
               onChange={e => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter password"
-              className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3.5 py-2 text-sm text-text focus:outline-none transition-all"
+              placeholder={t('shell.settings.reenter_password')}
+              className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3.5 py-2 text-sm text-text transition-all"
             />
           </div>
 
           <button
             type="submit"
             disabled={!newPassword || !confirmPassword || updatingPassword}
+            aria-label={updatingPassword ? t('shell.settings.updating') : t('shell.settings.update_password')}
             className="w-full py-2.5 bg-accent text-bg font-semibold text-xs rounded-xl hover:bg-accent-dim active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-2 mt-2 shadow-xs cursor-pointer"
           >
             {updatingPassword && <Loader size={12} className="animate-spin" />}
-            <span>{updatingPassword ? 'Updating…' : 'Update Password (Instant)'}</span>
+            <span>{updatingPassword ? t('shell.settings.updating') : t('shell.settings.update_password')}</span>
           </button>
         </form>
       </SectionGroup>
@@ -698,46 +711,46 @@ export function SettingsPage() {
   const renderAppearance = () => {
     const THEME_PRESETS: {
       id: import('../../store/useAppStore').Theme
-      label: string
-      description: string
+      labelKey: string
+      descriptionKey: string
       swatches: [string, string, string]
     }[] = [
       {
         id: 'dark',
-        label: 'Midnight',
-        description: 'Default dark',
+        labelKey: 'shell.settings.themes.midnight.label',
+        descriptionKey: 'shell.settings.themes.midnight.description',
         swatches: ['#0a0a0a', '#c8b89a', '#f0ede8'],
       },
       {
         id: 'light',
-        label: 'Daylight',
-        description: 'Clean light',
+        labelKey: 'shell.settings.themes.daylight.label',
+        descriptionKey: 'shell.settings.themes.daylight.description',
         swatches: ['#fcfbfa', '#b09a75', '#1a1918'],
       },
       {
         id: 'oled',
-        label: 'OLED Black',
-        description: 'True black',
+        labelKey: 'shell.settings.themes.oled.label',
+        descriptionKey: 'shell.settings.themes.oled.description',
         swatches: ['#000000', '#c8b89a', '#ffffff'],
       },
       {
         id: 'warm-paper',
-        label: 'Warm Paper',
-        description: 'Journal feel',
+        labelKey: 'shell.settings.themes.warm-paper.label',
+        descriptionKey: 'shell.settings.themes.warm-paper.description',
         swatches: ['#F7F4EE', '#6B5344', '#1e1a15'],
       },
       {
         id: 'nordic-dusk',
-        label: 'Nordic Dusk',
-        description: 'Ice navy',
+        labelKey: 'shell.settings.themes.nordic-dusk.label',
+        descriptionKey: 'shell.settings.themes.nordic-dusk.description',
         swatches: ['#0f172a', '#94c5f8', '#e8f0fe'],
       },
     ]
 
     return (
-      <div className="space-y-6 animate-in fade-in duration-200">
+      <div className="space-y-4 animate-in fade-in duration-200">
         {/* Theme Presets */}
-        <SectionGroup title="Theme Palette">
+        <SectionGroup title={t('shell.settings.theme_palette')}>
           <div className="p-4 sm:p-5">
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               {THEME_PRESETS.map(preset => {
@@ -746,6 +759,8 @@ export function SettingsPage() {
                   <button
                     key={preset.id}
                     type="button"
+                    aria-pressed={selected}
+                    aria-label={t(preset.labelKey)}
                     onClick={() => {
                       haptic('light')
                       setTheme(preset.id)
@@ -780,9 +795,9 @@ export function SettingsPage() {
                           selected ? 'text-accent' : 'text-text'
                         )}
                       >
-                        {preset.label}
+                        {t(preset.labelKey)}
                       </p>
-                      <p className="text-[10px] text-text-muted mt-0.5">{preset.description}</p>
+                      <p className="text-xs text-text-muted mt-0.5 break-words">{t(preset.descriptionKey)}</p>
                     </div>
                     {selected && (
                       <div className="absolute top-1.5 right-1.5 w-4 h-4 bg-accent rounded-full flex items-center justify-center shadow-xs">
@@ -797,29 +812,35 @@ export function SettingsPage() {
         </SectionGroup>
 
         {/* Theme Mode */}
-        <SectionGroup title="Theme Automation">
+        <SectionGroup title={t('shell.settings.theme_automation')}>
           {([
-            { value: 'off', label: 'Manual Theme', sub: 'Always maintain your selected preset' },
+            { value: 'off', label: t('shell.settings.auto_off_label'), sub: t('shell.settings.auto_off_sub') },
             {
               value: 'time',
-              label: 'Time-based Switch',
-              sub: 'Daylight 6 AM–7 PM, Midnight overnight',
+              label: t('shell.settings.auto_time_label'),
+              sub: t('shell.settings.auto_time_sub', {
+                start: formatTime(new Date(2024, 0, 1, 6, 0)),
+                end: formatTime(new Date(2024, 0, 1, 19, 0)),
+              }),
             },
             {
               value: 'system',
-              label: 'Follow System',
-              sub: 'Matches your operating system light/dark mode',
+              label: t('shell.settings.auto_system_label'),
+              sub: t('shell.settings.auto_system_sub'),
             },
           ] as const).map(opt => {
             const isSelected = autoTheme === opt.value
             return (
-              <div
+              <button
+                type="button"
                 key={opt.value}
+                role="radio"
+                aria-checked={isSelected}
                 onClick={() => {
                   haptic('light')
                   setAutoTheme(opt.value)
                 }}
-                className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-surface-2/60 active:bg-surface-2 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[44px] text-left hover:bg-surface-2/60 active:bg-surface-2 transition-colors cursor-pointer"
               >
                 <div>
                   <p className="text-sm font-semibold text-text">{opt.label}</p>
@@ -833,16 +854,16 @@ export function SettingsPage() {
                 >
                   {isSelected && <Check size={11} className="text-bg" strokeWidth={3} />}
                 </div>
-              </div>
+              </button>
             )
           })}
         </SectionGroup>
 
         {/* Accent Color */}
-        <SectionGroup title="Accent Color">
+        <SectionGroup title={t('shell.settings.accent_color')}>
           <div className="p-4 sm:p-5 space-y-4">
             <p className="text-xs text-text-muted leading-relaxed">
-              Customizes buttons, highlights, badges, and progress indicators throughout Kairo.
+              {t('shell.settings.accent_body')}
             </p>
             <div className="grid grid-cols-4 gap-2.5">
               {ACCENT_PRESETS.map((preset: AccentPreset) => {
@@ -855,7 +876,9 @@ export function SettingsPage() {
                       haptic('light')
                       setAccentColor(preset.value)
                     }}
-                    title={preset.name}
+                    title={t(`shell.settings.accents.${preset.name.toLowerCase()}`, preset.name)}
+                    aria-label={t(`shell.settings.accents.${preset.name.toLowerCase()}`, preset.name)}
+                    aria-pressed={selected}
                     className={clsx(
                       'flex flex-col items-center gap-2 py-2.5 rounded-xl border transition-all cursor-pointer',
                       selected
@@ -869,16 +892,18 @@ export function SettingsPage() {
                     >
                       {selected && <Check size={13} className="text-bg" strokeWidth={3} />}
                     </span>
-                    <span className="text-[11px] font-medium text-text-muted">{preset.name}</span>
+                    <span className="text-xs font-medium text-text-muted break-words text-center">{t(`shell.settings.accents.${preset.name.toLowerCase()}`, preset.name)}</span>
                   </button>
                 )
               })}
             </div>
 
             <div className="flex items-center gap-3 pt-3 border-t border-border/60">
-              <label className="relative w-9 h-9 rounded-full border border-border overflow-hidden shrink-0 cursor-pointer shadow-xs">
+              <label htmlFor="settings-custom-accent-color" className="relative w-11 h-11 rounded-full border border-border overflow-hidden shrink-0 cursor-pointer shadow-xs">
                 <input
+                  id="settings-custom-accent-color"
                   type="color"
+                  aria-label={t('shell.settings.custom_swatch')}
                   value={accentColor ?? ACCENT_PRESETS[0].value}
                   onChange={e => {
                     haptic('light')
@@ -892,8 +917,8 @@ export function SettingsPage() {
                 />
               </label>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-text">Custom Hex Swatch</p>
-                <p className="text-[11px] text-text-muted">Tap the circle to pick any hex color</p>
+                <p className="text-xs font-semibold text-text">{t('shell.settings.custom_swatch')}</p>
+                <p className="text-xs text-text-muted">{t('shell.settings.custom_swatch_sub')}</p>
               </div>
               {accentColor && (
                 <button
@@ -902,9 +927,9 @@ export function SettingsPage() {
                     haptic('light')
                     setAccentColor(null)
                   }}
-                  className="text-xs font-semibold text-text-muted hover:text-danger transition-colors cursor-pointer"
+                  className="text-xs font-semibold text-text-muted hover:text-danger transition-colors cursor-pointer min-h-[44px] px-2 -m-2"
                 >
-                  Reset Default
+                  {t('shell.settings.reset_default')}
                 </button>
               )}
             </div>
@@ -912,12 +937,12 @@ export function SettingsPage() {
         </SectionGroup>
 
         {/* Navigation & Quotes */}
-        <SectionGroup title="Workspace Layout">
+        <SectionGroup title={t('shell.settings.workspace_layout')}>
           <div className="p-4 sm:p-5 space-y-4">
             <div>
-              <p className="text-xs font-bold text-text mb-1">Bottom Tab Bar Shortcuts</p>
+              <p className="text-xs font-bold text-text mb-1">{t('shell.settings.bottom_shortcuts')}</p>
               <p className="text-xs text-text-muted mb-3">
-                Home is fixed. Choose up to 4 shortcuts for your main dock.
+                {t('shell.settings.bottom_shortcuts_sub')}
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {ALL_NAV_OPTIONS.filter(o => o.key !== 'search').map(opt => {
@@ -927,6 +952,7 @@ export function SettingsPage() {
                     <button
                       key={opt.key}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => {
                         haptic('light')
                         if (selected) {
@@ -948,11 +974,11 @@ export function SettingsPage() {
                       )}
                     >
                       <Icon size={14} />
-                      <span className="truncate">{opt.label}</span>
+                      <span className="break-words text-left">{t(opt.labelKey, opt.label)}</span>
                       {selected && (
                         <span className="ml-auto w-4 h-4 bg-accent rounded-full flex items-center justify-center shrink-0">
-                          <span className="text-[9px] text-bg font-bold">
-                            {navItems.indexOf(opt.key) + 2}
+                          <span className="text-xs text-bg font-bold">
+                            {formatNumber(navItems.indexOf(opt.key) + 2)}
                           </span>
                         </span>
                       )}
@@ -963,13 +989,14 @@ export function SettingsPage() {
             </div>
 
             <div className="pt-3 border-t border-border/60">
-              <p className="text-xs font-bold text-text mb-1">Daily Quote Rotation</p>
-              <p className="text-xs text-text-muted mb-2">How frequently the wisdom quote cycles</p>
+              <p className="text-xs font-bold text-text mb-1">{t('shell.settings.quote_rotation')}</p>
+              <p className="text-xs text-text-muted mb-2">{t('shell.settings.quote_rotation_sub')}</p>
               <div className="grid grid-cols-4 gap-2">
                 {[1, 6, 12, 24].map(h => (
                   <button
                     key={h}
                     type="button"
+                    aria-pressed={quoteIntervalHours === h}
                     onClick={() => {
                       haptic('light')
                       setQuoteIntervalHours(h)
@@ -981,7 +1008,7 @@ export function SettingsPage() {
                         : 'bg-surface-2 border-border/80 text-text-muted hover:text-text'
                     )}
                   >
-                    {h}h
+                    {t('shell.settings.quote_hours', { count: h })}
                   </button>
                 ))}
               </div>
@@ -995,9 +1022,13 @@ export function SettingsPage() {
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
+                lang="en"
+                aria-pressed={locale === 'en'}
                 onClick={() => {
                   haptic('light')
+                  languageChangedRef.current = true
                   setLocale('en')
+                  if (!settingsLoading) void saveSettings({ locale: 'en' })
                 }}
                 className={clsx(
                   'flex items-center justify-center gap-2 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer',
@@ -1010,9 +1041,13 @@ export function SettingsPage() {
               </button>
               <button
                 type="button"
+                lang="fr"
+                aria-pressed={locale === 'fr'}
                 onClick={() => {
                   haptic('light')
+                  languageChangedRef.current = true
                   setLocale('fr')
+                  if (!settingsLoading) void saveSettings({ locale: 'fr' })
                 }}
                 className={clsx(
                   'flex items-center justify-center gap-2 py-2.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer',
@@ -1024,6 +1059,7 @@ export function SettingsPage() {
                 Français
               </button>
             </div>
+            <p className="text-xs text-text-muted mt-3">{t('shell.settings.language_saved')}</p>
           </div>
         </SectionGroup>
       </div>
@@ -1031,17 +1067,17 @@ export function SettingsPage() {
   }
 
   const renderNotifications = () => (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-4 animate-in fade-in duration-200">
       {/* Master Toggle */}
-      <SectionGroup title="Master Alerts">
+      <SectionGroup title={t('shell.settings.master_alerts')}>
         <SettingRow
           icon={Bell}
           iconBg="bg-rose-500/10"
           iconColor="text-rose-500"
-          label="Enable Push Notifications"
-          sub="Daily check-in reminders & milestone toasts"
+          label={t('shell.settings.enable_push')}
+          sub={t('shell.settings.enable_push_sub')}
         >
-          <Toggle checked={notificationsEnabled} onChange={setNotificationsEnabled} />
+          <Toggle checked={notificationsEnabled} onChange={setNotificationsEnabled} label={t('shell.settings.enable_push')} />
         </SettingRow>
 
         {pushSupported && (
@@ -1049,13 +1085,14 @@ export function SettingsPage() {
             icon={Globe}
             iconBg="bg-blue-500/10"
             iconColor="text-blue-500"
-            label="Browser Push Subscription"
-            sub={pushEnabled ? 'Device is registered' : 'Register to receive alerts when offline'}
+            label={t('shell.settings.browser_push')}
+            sub={pushEnabled ? t('shell.settings.device_registered') : t('shell.settings.push_register')}
           >
             <button
               type="button"
               onClick={handleTogglePush}
               disabled={pushLoading}
+              aria-label={pushEnabled ? t('shell.settings.unregister') : t('shell.settings.register')}
               className={clsx(
                 'flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl transition-all disabled:opacity-50 border cursor-pointer',
                 pushEnabled
@@ -1064,14 +1101,14 @@ export function SettingsPage() {
               )}
             >
               {pushLoading && <Loader size={12} className="animate-spin" />}
-              <span>{pushEnabled ? 'Unregister' : 'Register'}</span>
+              <span>{pushEnabled ? t('shell.settings.unregister') : t('shell.settings.register')}</span>
             </button>
           </SettingRow>
         )}
       </SectionGroup>
 
       {pushError && (
-        <div className="flex items-start gap-2.5 p-3.5 bg-warning/10 border border-warning/25 rounded-2xl text-xs text-warning">
+        <div role="alert" className="flex items-start gap-2.5 p-3.5 bg-warning/10 border border-warning/25 rounded-2xl text-xs text-warning">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" />
           <span className="leading-relaxed">{pushError}</span>
         </div>
@@ -1080,29 +1117,31 @@ export function SettingsPage() {
       {/* Schedule Times */}
       {notificationsEnabled && (
         <>
-          <SectionGroup title="Reminder Times">
+          <SectionGroup title={t('shell.settings.reminder_times')}>
             <div className="p-4 sm:p-5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="flex items-center gap-1.5 text-[10px] text-text-muted uppercase tracking-wider mb-1.5 font-bold">
-                    <Sun size={12} className="text-amber-500" /> Morning Ritual
+                  <label htmlFor="settings-morning-time" className="flex items-center gap-1.5 text-xs text-text-muted uppercase tracking-wider mb-1.5 font-bold">
+                    <Sun size={12} className="text-amber-500" aria-hidden="true" /> {t('shell.settings.morning_ritual')}
                   </label>
                   <input
+                    id="settings-morning-time"
                     type="time"
                     value={morningTime}
                     onChange={e => setMorningTime(e.target.value)}
-                    className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-2 text-sm font-semibold text-text focus:outline-none transition-all"
+                    className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-2 text-sm font-semibold text-text transition-all"
                   />
                 </div>
                 <div>
-                  <label className="flex items-center gap-1.5 text-[10px] text-text-muted uppercase tracking-wider mb-1.5 font-bold">
-                    <Moon size={12} className="text-indigo-400" /> Evening Review
+                  <label htmlFor="settings-night-time" className="flex items-center gap-1.5 text-xs text-text-muted uppercase tracking-wider mb-1.5 font-bold">
+                    <Moon size={12} className="text-indigo-400" aria-hidden="true" /> {t('shell.settings.evening_review')}
                   </label>
                   <input
+                    id="settings-night-time"
                     type="time"
                     value={nightTime}
                     onChange={e => setNightTime(e.target.value)}
-                    className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-2 text-sm font-semibold text-text focus:outline-none transition-all"
+                    className="w-full bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-2 text-sm font-semibold text-text transition-all"
                   />
                 </div>
               </div>
@@ -1110,77 +1149,77 @@ export function SettingsPage() {
           </SectionGroup>
 
           {/* Preferences Grid */}
-          <SectionGroup title="Active Alert Channels">
+          <SectionGroup title={t('shell.settings.alert_channels')}>
             {[
               {
                 key: 'morning_reminder',
                 icon: Sun,
-                label: 'Morning Check-in',
-                sub: 'Daily intention & ritual kickoff',
+                label: t('shell.settings.notif.morning_reminder.label'),
+                sub: t('shell.settings.notif.morning_reminder.sub'),
                 color: 'text-amber-500',
                 bg: 'bg-amber-500/10',
               },
               {
                 key: 'evening_reminder',
                 icon: Moon,
-                label: 'Evening Review',
-                sub: 'Daily reflections & wins',
+                label: t('shell.settings.notif.evening_reminder.label'),
+                sub: t('shell.settings.notif.evening_reminder.sub'),
                 color: 'text-indigo-400',
                 bg: 'bg-indigo-500/10',
               },
               {
                 key: 'task_due_today',
                 icon: CalendarCheck,
-                label: 'Tasks Due Today',
-                sub: 'Daily morning briefing at 7:00 AM',
+                label: t('shell.settings.notif.task_due_today.label'),
+                sub: t('shell.settings.notif.task_due_today.sub', { time: formatTime(new Date(2024, 0, 1, 7, 0)) }),
                 color: 'text-blue-500',
                 bg: 'bg-blue-500/10',
               },
               {
                 key: 'task_overdue',
                 icon: AlertTriangle,
-                label: 'Overdue Tasks Warning',
-                sub: 'Alert for yesterday’s incomplete items',
+                label: t('shell.settings.notif.task_overdue.label'),
+                sub: t('shell.settings.notif.task_overdue.sub'),
                 color: 'text-rose-500',
                 bg: 'bg-rose-500/10',
               },
               {
                 key: 'streak_alert',
                 icon: Flame,
-                label: 'Habit Streak Protection',
-                sub: 'Reminder when active streaks are at risk',
+                label: t('shell.settings.notif.streak_alert.label'),
+                sub: t('shell.settings.notif.streak_alert.sub'),
                 color: 'text-amber-500',
                 bg: 'bg-amber-500/10',
               },
               {
                 key: 'budget_alert',
                 icon: Wallet,
-                label: 'Budget Alert',
-                sub: 'Triggered when reaching 80% daily limit',
+                label: t('shell.settings.notif.budget_alert.label'),
+                sub: t('shell.settings.notif.budget_alert.sub', { percent: formatPercent(0.8) }),
                 color: 'text-emerald-500',
                 bg: 'bg-emerald-500/10',
               },
               {
                 key: 'goal_milestone',
                 icon: PartyPopper,
-                label: 'Goal Milestone Achieved',
-                sub: 'Celebration confetti & real-time badge',
+                label: t('shell.settings.notif.goal_milestone.label'),
+                sub: t('shell.settings.notif.goal_milestone.sub'),
                 color: 'text-purple-500',
                 bg: 'bg-purple-500/10',
               },
               {
                 key: 'savings_goal_reached',
                 icon: PiggyBank,
-                label: 'Savings Goal Completed',
-                sub: 'Milestone reached notification',
+                label: t('shell.settings.notif.savings_goal_reached.label'),
+                sub: t('shell.settings.notif.savings_goal_reached.sub'),
                 color: 'text-emerald-500',
                 bg: 'bg-emerald-500/10',
               },
               {
                 key: 'weekly_review',
                 icon: BarChart3,
-                label: 'Weekly Recap Summary',
-                sub: 'Sundays at 7:00 PM',
+                label: t('shell.settings.notif.weekly_review.label'),
+                sub: t('shell.settings.notif.weekly_review.sub', { time: formatTime(new Date(2024, 0, 1, 19, 0)) }),
                 color: 'text-cyan-500',
                 bg: 'bg-cyan-500/10',
               },
@@ -1200,13 +1239,14 @@ export function SettingsPage() {
                     <item.icon size={15} />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-semibold text-text truncate">
+                    <p className="text-xs sm:text-sm font-semibold text-text break-words">
                       {item.label}
                     </p>
-                    <p className="text-[11px] text-text-muted mt-0.5 truncate">{item.sub}</p>
+                    <p className="text-xs text-text-muted mt-0.5 break-words">{item.sub}</p>
                   </div>
                 </div>
                 <Toggle
+                  label={item.label}
                   checked={prefs[item.key] !== false}
                   onChange={v => setPrefs({ ...prefs, [item.key]: v })}
                 />
@@ -1219,23 +1259,24 @@ export function SettingsPage() {
   )
 
   const renderFinance = () => (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-4 animate-in fade-in duration-200">
       {/* Currency Selection */}
-      <SectionGroup title="Display Currency">
+      <SectionGroup title={t('shell.settings.display_currency')}>
         <SettingRow
           icon={DollarSign}
           iconBg="bg-emerald-500/10"
           iconColor="text-emerald-500"
-          label="Default Currency Code"
-          sub="Used for budgets, transactions, and net worth"
+          label={t('shell.settings.default_currency')}
+          sub={t('shell.settings.default_currency_sub')}
         >
           <select
+            aria-label={t('shell.settings.default_currency')}
             value={currency}
             onChange={e => {
               haptic('light')
               setCurrency(e.target.value)
             }}
-            className="bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-1.5 text-xs sm:text-sm font-semibold text-text focus:outline-none transition-all cursor-pointer"
+            className="bg-surface-2 border border-border/80 focus:border-accent focus:bg-surface rounded-xl px-3 py-1.5 text-xs sm:text-sm font-semibold text-text transition-all cursor-pointer"
           >
             {['USD', 'EUR', 'GBP', 'XOF', 'NGN', 'GHS', 'JPY', 'INR', 'CAD', 'AUD'].map(c => (
               <option key={c} value={c}>
@@ -1247,16 +1288,16 @@ export function SettingsPage() {
       </SectionGroup>
 
       {/* Categories */}
-      <SectionGroup title="Spending & Income Categories">
+      <SectionGroup title={t('shell.settings.categories_title')}>
         <div className="p-4 sm:p-5 space-y-5">
           <CategoryEditor
-            label="Expense Categories"
+            label={t('shell.settings.expense_categories')}
             categories={expenseCats}
             onChange={setExpenseCats}
           />
           <div className="border-t border-border/60 pt-5">
             <CategoryEditor
-              label="Income Categories"
+              label={t('shell.settings.income_categories')}
               categories={incomeCats}
               onChange={setIncomeCats}
             />
@@ -1267,118 +1308,48 @@ export function SettingsPage() {
   )
 
   const renderData = () => (
-    <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Sync Diagnostics (Phase 0.5) */}
-      <SectionGroup title="Sync Diagnostics">
-        <div className="p-4 sm:p-5 space-y-4">
-          <p className="text-xs text-text-muted leading-relaxed">
-            Status of offline write queues and synchronization with the server.
-          </p>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="p-3 bg-surface-2 border border-border/80 rounded-xl text-center">
-              <span className="text-[10px] text-text-muted uppercase font-bold tracking-wider block">Network</span>
-              <span className={clsx("text-xs font-semibold mt-1 inline-flex items-center gap-1.5", isOnline ? "text-success" : "text-text-muted")}>
-                <span className={clsx("w-2 h-2 rounded-full", isOnline ? "bg-success" : "bg-text-muted")} />
-                {isOnline ? 'Online' : 'Offline'}
-              </span>
-            </div>
-
-            <div className="p-3 bg-surface-2 border border-border/80 rounded-xl text-center">
-              <span className="text-[10px] text-text-muted uppercase font-bold tracking-wider block">Pending</span>
-              <span className="text-xs font-semibold text-text mt-1 block tabular-nums">
-                {pendingCount} item{pendingCount === 1 ? '' : 's'}
-              </span>
-            </div>
-
-            <div className="p-3 bg-surface-2 border border-border/80 rounded-xl text-center">
-              <span className="text-[10px] text-text-muted uppercase font-bold tracking-wider block">Blocked</span>
-              <span className={clsx("text-xs font-semibold mt-1 block tabular-nums", blockedCount > 0 ? "text-danger" : "text-text")}>
-                {blockedCount} item{blockedCount === 1 ? '' : 's'}
-              </span>
-            </div>
-          </div>
-
-          {lastError && (
-            <div className="p-3 bg-danger/10 border border-danger/20 rounded-xl text-xs text-danger space-y-1">
-              <span className="font-semibold block">Last Sync Error:</span>
-              <p className="font-mono text-[11px] break-all">{lastError}</p>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              disabled={retryingSync || isSyncing}
-              onClick={async () => {
-                haptic('light')
-                setRetryingSync(true)
-                try {
-                  await retryBlockedItems()
-                } finally {
-                  setRetryingSync(false)
-                }
-              }}
-              className="flex items-center justify-center gap-2 py-2.5 bg-accent text-bg font-semibold rounded-xl text-xs hover:bg-accent-dim active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw size={13} className={clsx((retryingSync || isSyncing) && "animate-spin")} />
-              <span>Retry now</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                haptic('light')
-                exportOfflineQueue()
-              }}
-              className="flex items-center justify-center gap-2 py-2.5 bg-surface-2 text-text font-semibold rounded-xl text-xs hover:bg-surface-3 border border-border/80 active:scale-95 transition-all cursor-pointer"
-            >
-              <Download size={13} />
-              <span>Export queue</span>
-            </button>
-          </div>
-        </div>
-      </SectionGroup>
-
+    <div className="space-y-4 animate-in fade-in duration-200">
       {/* Export Group */}
-      <SectionGroup title="Data Export">
+      <SectionGroup title={t('shell.settings.data_export')}>
         <div className="p-4 sm:p-5 space-y-3">
           <p className="text-xs text-text-muted leading-relaxed">
-            Download your entire workspace or individual tables in open formats.
+            {t('shell.settings.data_export_body')}
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => {
                 haptic('light')
-                exportAllDataToJson(db)
+                if (user) void exportAllDataToJson(user.id)
               }}
               className="col-span-2 flex items-center justify-center gap-2 py-3 bg-accent text-bg font-semibold rounded-xl text-xs hover:bg-accent-dim active:scale-95 transition-all shadow-xs cursor-pointer"
             >
               <Download size={14} />
-              <span>Full Workspace JSON Backup</span>
+              <span>{t('shell.settings.full_backup')}</span>
             </button>
 
             {([
-              { table: 'tasks', label: 'Tasks' },
-              { table: 'notes', label: 'Notes' },
-              { table: 'books', label: 'Books' },
-              { table: 'goals', label: 'Goals' },
-              { table: 'agenda_blocks', label: 'Agenda' },
-              { table: 'inbox_items', label: 'Inbox' },
-              { table: 'transactions', label: 'Finance' },
-            ] as const).map(({ table, label }) => (
+              { table: 'tasks', labelKey: 'nav.tasks' },
+              { table: 'notes', labelKey: 'nav.notes' },
+              { table: 'books', labelKey: 'nav.books' },
+              { table: 'goals', labelKey: 'nav.goals' },
+              { table: 'agenda_blocks', labelKey: 'nav.agenda' },
+              { table: 'inbox_items', labelKey: 'nav.inbox' },
+              { table: 'transactions', labelKey: 'nav.finance' },
+            ] as const).map(({ table, labelKey }) => (
               <button
                 key={table}
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   haptic('light')
-                  exportTableCSV(db, table, label)
+                  if (!user || !(await exportTableCSV(user.id, table, t(labelKey)))) {
+                    showToast(t('common.nothing_to_export'))
+                  }
                 }}
                 className="flex items-center justify-center gap-1.5 py-2.5 bg-surface-2 text-text text-xs font-semibold rounded-xl hover:bg-surface-3 border border-border/80 active:scale-95 transition-all cursor-pointer"
               >
                 <Download size={12} className="text-text-muted" />
-                <span>{label} CSV</span>
+                <span>{t('shell.settings.csv_label', { label: t(labelKey) })}</span>
               </button>
             ))}
           </div>
@@ -1386,14 +1357,16 @@ export function SettingsPage() {
       </SectionGroup>
 
       {/* Import Group */}
-      <SectionGroup title="Restore Backup">
+      <SectionGroup title={t('shell.settings.restore_backup')}>
         <div className="p-4 sm:p-5 space-y-3">
           <p className="text-xs text-text-muted leading-relaxed">
-            Upload any previously exported Kairo JSON backup. Existing IDs are preserved.
+            {t('shell.settings.restore_body')}
           </p>
           <input
             ref={fileInputRef}
             type="file"
+            aria-label={t('shell.settings.import_backup')}
+            tabIndex={-1}
             accept=".json,application/json"
             onChange={handleImport}
             className="hidden"
@@ -1410,18 +1383,19 @@ export function SettingsPage() {
             {importing ? (
               <>
                 <Loader size={14} className="animate-spin" />
-                <span>Importing records…</span>
+                <span>{t('shell.settings.importing')}</span>
               </>
             ) : (
               <>
                 <Upload size={14} />
-                <span>Import JSON Backup File</span>
+                <span>{t('shell.settings.import_backup')}</span>
               </>
             )}
           </button>
 
           {importResult && (
             <div
+              role={importResult.ok ? 'status' : 'alert'}
               className={clsx(
                 'flex items-start gap-2.5 p-3.5 rounded-xl text-xs font-medium border',
                 importResult.ok
@@ -1444,44 +1418,24 @@ export function SettingsPage() {
               onClick={() => window.location.reload()}
               className="w-full py-2.5 mt-2 bg-accent text-bg font-semibold text-xs rounded-xl hover:bg-accent-dim active:scale-95 transition-all cursor-pointer"
             >
-              Reload workspace to display imported data
+              {t('shell.settings.reload_imported')}
             </button>
           )}
         </div>
       </SectionGroup>
 
-      {/* Danger Zone */}
-      <div className="p-4 sm:p-5 border border-danger/25 bg-danger/5 rounded-2xl space-y-2.5">
-        <h3 className="text-xs font-bold text-danger flex items-center gap-1.5 uppercase tracking-wider">
-          <AlertTriangle size={14} /> Danger Zone
-        </h3>
-        <p className="text-xs text-danger/80 leading-relaxed">
-          Clears local offline storage caches. Any synced data will re-download from the cloud on
-          next launch.
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            haptic('error')
-            setShowClearCacheConfirm(true)
-          }}
-          className="px-3.5 py-2 bg-danger/10 text-danger text-xs font-bold rounded-xl hover:bg-danger/20 active:scale-95 border border-danger/25 transition-all cursor-pointer"
-        >
-          Reset Local Cache
-        </button>
-      </div>
     </div>
   )
 
   return (
-    <div className="max-w-xl mx-auto space-y-6 pb-20 px-4 sm:px-0">
+    <div className="max-w-xl mx-auto space-y-4 pb-20">
       {/* Header */}
-      <header className="flex items-center justify-between pt-2">
+      <header className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold text-text tracking-tight">
-            Settings
+          <h1 className="text-2xl leading-tight font-display font-bold text-text tracking-tight">
+            {t('settings.title')}
           </h1>
-          <p className="text-xs sm:text-sm text-text-muted mt-0.5">Preferences & configuration</p>
+          <p className="text-xs sm:text-sm text-text-muted mt-0.5">{t('shell.settings.subtitle')}</p>
         </div>
 
         {/* Auto-Save Toast Status */}
@@ -1489,13 +1443,13 @@ export function SettingsPage() {
           {saving && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-surface-2 text-text-muted rounded-full text-xs border border-border/70 shadow-2xs">
               <Loader size={12} className="animate-spin text-accent" />
-              <span>Saving…</span>
+              <span>{t('shell.settings.saving')}</span>
             </span>
           )}
           {saveSuccess && !saving && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-success/15 text-success rounded-full text-xs font-bold border border-success/25 animate-in fade-in shadow-2xs">
               <Check size={12} strokeWidth={2.5} />
-              <span>Saved</span>
+              <span>{t('common.saved')}</span>
             </span>
           )}
         </div>
@@ -1503,15 +1457,15 @@ export function SettingsPage() {
 
       {/* Unverified Recovery Key Alert Banner */}
       {!isRecoveryVerified && (
-        <div className="bg-warning/10 border border-warning/30 rounded-2xl p-4 flex items-center justify-between gap-3 animate-in fade-in">
-          <div className="flex items-center gap-3">
+        <div className="bg-warning/10 border border-warning/30 rounded-[20px] p-4 flex flex-col items-stretch gap-3 animate-in fade-in sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-warning/20 flex items-center justify-center text-warning shrink-0">
               <Key size={16} />
             </div>
             <div>
-              <p className="text-xs font-bold text-text">Action Required: Master Recovery Key</p>
-              <p className="text-[11px] text-text-muted">
-                Backup your 12-word phrase to protect account access.
+              <p className="text-xs font-bold text-text">{t('shell.settings.recovery_banner_title')}</p>
+              <p className="text-xs text-text-muted">
+                {t('shell.settings.recovery_banner_body')}
               </p>
             </div>
           </div>
@@ -1521,15 +1475,15 @@ export function SettingsPage() {
               haptic('light')
               setShowRecoveryModal(true)
             }}
-            className="px-3 py-1.5 bg-warning text-bg font-bold text-xs rounded-xl hover:bg-warning/90 active:scale-95 transition-all whitespace-nowrap cursor-pointer shadow-xs"
+            className="h-10 px-4 bg-warning text-bg font-bold text-[13px] rounded-full hover:bg-warning/90 active:scale-95 transition-all whitespace-nowrap cursor-pointer shadow-xs sm:shrink-0"
           >
-            Backup Now
+            {t('shell.settings.backup_now')}
           </button>
         </div>
       )}
 
       {/* iOS Segmented Tab Switcher (Matches BooksPage) */}
-      <div className="grid grid-cols-5 gap-1 p-1 bg-surface-2 border border-border/80 rounded-2xl">
+      <div role="tablist" aria-label={t('shell.settings.tabs_label')} className="grid grid-cols-3 sm:grid-cols-6 gap-1 p-1 bg-surface-2 border border-border/80 rounded-[18px]">
         {TABS.map(tab => {
           const Icon = tab.icon
           const isActive = activeTab === tab.id
@@ -1538,20 +1492,23 @@ export function SettingsPage() {
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={isActive}
+              aria-label={t(tab.labelKey)}
               onClick={() => {
                 haptic('light')
                 setActiveTab(tab.id)
               }}
               className={clsx(
-                'relative flex items-center justify-center gap-1.5 py-2 px-1 rounded-xl transition-all duration-200 font-semibold w-full cursor-pointer',
+                'relative flex min-w-0 items-center justify-center gap-1 h-10 px-1 rounded-[14px] transition-all duration-200 font-semibold cursor-pointer',
                 isActive
                   ? 'bg-surface text-text shadow-xs'
                   : 'text-text-muted hover:text-text-secondary'
               )}
             >
               <Icon size={15} strokeWidth={isActive ? 2.5 : 1.75} />
-              <span className={clsx('text-xs', isActive ? 'inline' : 'hidden sm:inline')}>
-                {tab.label}
+              <span className="text-xs sm:text-[13px] whitespace-nowrap truncate">
+                {t(tab.labelKey)}
               </span>
               {showDot && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-warning ring-2 ring-surface animate-pulse" />
@@ -1568,44 +1525,17 @@ export function SettingsPage() {
         {activeTab === 'notifications' && renderNotifications()}
         {activeTab === 'finance' && renderFinance()}
         {activeTab === 'data' && renderData()}
+        {activeTab === 'agents' && <ConnectedAgents />}
       </main>
 
       <ConfirmDialog
         open={showSignOutConfirm}
         onOpenChange={setShowSignOutConfirm}
-        title={pendingCount + blockedCount > 0 ? 'Unsynced changes on this device' : 'Sign out?'}
-        description={
-          pendingCount + blockedCount > 0
-            ? `You have ${pendingCount + blockedCount} unsynced change(s) (${pendingCount} pending, ${blockedCount} blocked) that will be permanently lost if you sign out now. Export a backup first.`
-            : 'All local changes are synced. You can sign back in anytime.'
-        }
-        confirmLabel={pendingCount + blockedCount > 0 ? 'Sign out & discard' : 'Sign out'}
+        title={t('shell.more.sign_out_title')}
+        description={t('shell.settings.sign_out_body')}
+        confirmLabel={t('more.sign_out')}
         variant="danger"
-        secondaryAction={
-          pendingCount + blockedCount > 0
-            ? { label: 'Export Backup First', onClick: () => void exportAllDataToJson(db) }
-            : undefined
-        }
         onConfirm={handleSignOut}
-      />
-
-      <ConfirmDialog
-        open={showClearCacheConfirm}
-        onOpenChange={setShowClearCacheConfirm}
-        title={pendingCount + blockedCount > 0 ? 'Unsynced changes will be lost' : 'Clear local cache?'}
-        description={
-          pendingCount + blockedCount > 0
-            ? `Warning: ${pendingCount + blockedCount} unsynced change(s) (${pendingCount} pending, ${blockedCount} blocked) have not reached the cloud yet and will be permanently erased. Export a backup first.`
-            : 'This deletes all offline data stored on this device. Everything re-downloads from the cloud on next load — nothing synced is lost, but this device will need a connection to work again.'
-        }
-        confirmLabel={pendingCount + blockedCount > 0 ? 'Clear & discard' : 'Clear cache'}
-        variant="danger"
-        secondaryAction={
-          pendingCount + blockedCount > 0
-            ? { label: 'Export Backup First', onClick: () => void exportAllDataToJson(db) }
-            : undefined
-        }
-        onConfirm={handleClearCache}
       />
 
       {user && (

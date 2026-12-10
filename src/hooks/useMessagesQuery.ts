@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { fetchConversationMessages, markConversationRead } from '../api/messages'
 import { useAuth } from './useAuth'
 import { supabase } from '../lib/supabase'
-import type { Message } from '../db/schema'
+import type { Message } from '../types/models'
 
 export function useMessagesQuery(conversationId?: string) {
   const { user } = useAuth()

@@ -3,6 +3,7 @@ import { Clock, Zap, CalendarDays } from 'lucide-react'
 import { useAgendaQuery } from '../../../hooks/useAgendaQuery'
 import { useTasksQuery } from '../../../hooks/useTasksQuery'
 import { useAppStore } from '../../../store/useAppStore'
+import { useTranslation } from '../../../i18n'
 
 interface CombinedItem {
   id: string
@@ -19,6 +20,13 @@ function timeToMinutes(t: string) {
 }
 
 export function UpcomingBlocksWidget() {
+  const { t, formatTime } = useTranslation()
+  const formatClock = (clock: string) => {
+    const [h, m] = clock.split(':').map(Number)
+    const date = new Date()
+    date.setHours(h || 0, m || 0, 0, 0)
+    return formatTime(date)
+  }
   const navigate = useNavigate()
   const { selectedDate } = useAppStore()
   const { data: blocks = [], isLoading: loadingBlocks } = useAgendaQuery(selectedDate)
@@ -58,15 +66,15 @@ export function UpcomingBlocksWidget() {
   return (
     <div
       onClick={() => navigate('/tasks')}
-      className="bg-surface border border-border rounded-2xl p-4.5 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
+      className="bg-surface border border-border rounded-[20px] p-4 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Clock size={15} className="text-accent group-hover:scale-110 transition-transform" />
-          <span className="font-semibold text-text uppercase tracking-wider text-[11px]">Upcoming Agenda</span>
+          <span className="font-semibold text-text uppercase tracking-wider text-xs">{t('daily.agenda.upcoming')}</span>
         </div>
-        <span className="text-[10px] text-text-muted">Today</span>
+        <span className="text-xs text-text-muted">{t('common.today')}</span>
       </div>
 
       {/* Content */}
@@ -77,8 +85,8 @@ export function UpcomingBlocksWidget() {
           </div>
         ) : upcoming.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full py-4 text-center text-text-muted">
-            <p className="text-xs italic">Clear schedule for the rest of today! ☕</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Tap to view full day timeline</p>
+            <p className="text-xs italic">{t('daily.agenda.clear_today')}</p>
+            <p className="text-xs opacity-75 mt-0.5">{t('daily.agenda.view_timeline')}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -87,26 +95,26 @@ export function UpcomingBlocksWidget() {
                 key={item.id}
                 className="flex items-center gap-3 p-2 bg-surface-2/60 border border-border/40 hover:bg-surface-2 rounded-xl transition-colors group/item"
               >
-                <div className="text-[10px] font-bold text-accent bg-accent/10 border border-accent/15 px-2 py-1 rounded-lg flex-shrink-0 text-center min-w-[70px]">
-                  {item.startTime}
+                <div className="text-xs font-bold text-accent bg-accent/10 border border-accent/15 px-2 py-1 rounded-lg flex-shrink-0 text-center min-w-[76px] whitespace-nowrap">
+                  {formatClock(item.startTime)}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs text-text-secondary font-medium truncate group-hover/item:text-text transition-colors">
                     {item.title}
                   </p>
-                  <p className="text-[9px] text-text-muted flex items-center gap-1 mt-0.5">
+                  <p className="text-xs text-text-muted flex items-center gap-1 mt-0.5">
                     {item.type === 'task' ? (
                       <>
                         <Zap size={10} className="text-warning flex-shrink-0" />
-                        <span>Scheduled Task</span>
+                        <span>{t('daily.agenda.scheduled_task')}</span>
                       </>
                     ) : (
                       <>
                         <CalendarDays size={10} className="text-accent flex-shrink-0" />
-                        <span>Agenda Block</span>
+                        <span>{t('daily.agenda.block')}</span>
                       </>
                     )}
-                    {item.endTime && ` · ends ${item.endTime}`}
+                    {item.endTime && ` · ${t('daily.agenda.ends_at', { time: formatClock(item.endTime) })}`}
                   </p>
                 </div>
               </div>

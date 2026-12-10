@@ -11,18 +11,20 @@ import { InboxListSkeleton } from '../../components/Skeleton'
 import { haptic } from '../../lib/haptic'
 import { Inbox, Plus, FileText, Lightbulb, AlertTriangle, CheckSquare, Layers } from 'lucide-react'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
 
 type FilterType = 'all' | 'thought' | 'idea' | 'worry' | 'todo' | 'other'
 
-const CHIPS: { value: FilterType; label: string; icon: React.ComponentType<any> }[] = [
-  { value: 'all',     label: 'All',      icon: Layers },
-  { value: 'thought', label: 'Thoughts', icon: FileText },
-  { value: 'idea',    label: 'Ideas',    icon: Lightbulb },
-  { value: 'worry',   label: 'Worries',  icon: AlertTriangle },
-  { value: 'todo',    label: 'Todos',    icon: CheckSquare },
+const CHIPS: { value: FilterType; labelKey: string; icon: React.ComponentType<any> }[] = [
+  { value: 'all',     labelKey: 'core.inbox.filter_all',      icon: Layers },
+  { value: 'thought', labelKey: 'core.inbox.filter_thoughts', icon: FileText },
+  { value: 'idea',    labelKey: 'core.inbox.filter_ideas',    icon: Lightbulb },
+  { value: 'worry',   labelKey: 'core.inbox.filter_worries',  icon: AlertTriangle },
+  { value: 'todo',    labelKey: 'core.inbox.filter_todos',    icon: CheckSquare },
 ]
 
 export function InboxPage() {
+  const { t } = useTranslation()
   const { data: items = [], isLoading } = useInboxQuery(false)
   const { deleteItem, addItem } = useInboxMutations()
   const [searchParams] = useSearchParams()
@@ -57,9 +59,9 @@ export function InboxPage() {
       <header className="flex items-end justify-between">
         <div>
           <h1 className="text-2xl font-display text-text">
-            {items.length > 0 ? `${items.length} to process` : 'Inbox'}
+            {items.length > 0 ? t('core.inbox.to_process', { count: items.length }) : t('core.inbox.title')}
           </h1>
-          <p className="text-xs text-text-muted mt-0.5">Capture and process your thoughts.</p>
+          <p className="text-xs text-text-muted mt-0.5">{t('core.inbox.subtitle')}</p>
         </div>
       </header>
 
@@ -68,7 +70,7 @@ export function InboxPage() {
         <Plus size={18} className="text-text-muted flex-shrink-0" />
         <input
           type="text"
-          placeholder="Capture a thought, idea, or task..."
+          placeholder={t('core.inbox.capture_placeholder')}
           value={captureText}
           onChange={e => setCaptureText(e.target.value)}
           className="flex-1 bg-transparent text-sm text-text placeholder-text-muted outline-none"
@@ -77,9 +79,10 @@ export function InboxPage() {
           <button
             type="submit"
             disabled={!captureText.trim() || addItem.isPending}
-            className="text-accent text-xs font-semibold disabled:opacity-50"
+            aria-label={t('common.add')}
+            className="text-accent text-xs font-semibold disabled:opacity-50 min-h-11 px-2 focus-visible:outline-2 focus-visible:outline-accent rounded-lg"
           >
-            Add
+            {t('common.add')}
           </button>
         )}
       </form>
@@ -93,6 +96,8 @@ export function InboxPage() {
             return (
               <button
                 key={c.value}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => { haptic('light'); setActiveFilter(c.value) }}
                 className={clsx(
                   'flex items-center gap-2 px-3 py-2 rounded-full text-xs font-semibold border transition-all flex-shrink-0 snap-start',
@@ -102,7 +107,7 @@ export function InboxPage() {
                 )}
               >
                 <Icon size={12} />
-                <span>{c.label}</span>
+                <span>{t(c.labelKey)}</span>
               </button>
             )
           })}
@@ -114,17 +119,17 @@ export function InboxPage() {
       ) : filteredItems.length === 0 && activeFilter === 'all' && items.length === 0 ? (
         // Inbox Zero state
         <div className="flex flex-col items-center justify-center py-16 text-center">
-          <div className="text-5xl mb-4">🎉</div>
-          <h2 className="font-display text-2xl font-bold text-text mb-2">Inbox Zero</h2>
+          <div aria-hidden="true" className="text-5xl mb-4">🎉</div>
+          <h2 className="font-display text-2xl font-bold text-text mb-2">{t('core.inbox.zero_title')}</h2>
           <p className="text-text-muted text-sm max-w-xs">
-            Nothing to process. Your mind is clear.
+            {t('core.inbox.zero_hint')}
           </p>
         </div>
       ) : filteredItems.length === 0 ? (
         <EmptyState
           icon={<Inbox size={40} />}
-          title={activeFilter === 'all' ? "Inbox is clear" : "No items matches filter"}
-          message={activeFilter === 'all' ? "Capture thoughts using the bar above." : "Try switching to another filter tab."}
+          title={activeFilter === 'all' ? t('core.inbox.clear_title') : t('core.inbox.no_filter_match')}
+          message={activeFilter === 'all' ? t('core.inbox.clear_hint') : t('core.inbox.filter_hint')}
         />
       ) : (
         // ── Desktop: 2-column card grid; mobile: single column ──

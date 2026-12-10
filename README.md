@@ -1,75 +1,58 @@
 # Kairo
 
-A beautiful, mobile-first, offline-first Progressive Web App (PWA) designed to be your ultimate "calm" productivity operating system. 
+Kairo is a calm, mobile-first, online-first personal operating system for tasks, daily logs, finance, goals, habits, notes, agenda, books, projects, inbox capture, friends, and messages. It is available as a PWA and through Capacitor on Android.
 
-Built with React, Vite, Tailwind CSS v4, Dexie (IndexedDB), and Supabase.
+## Stack
 
-## Features
+- React 19, TypeScript, Vite, React Router
+- Tailwind CSS 4, Radix primitives, Lucide icons
+- TanStack Query and Zustand for server/client state
+- Supabase Auth, PostgreSQL, Row Level Security, Realtime, and Edge Functions
+- Workbox PWA service worker and Capacitor Android shell
+- English/French localization with ICU-style plurals/selects and locale formatters
 
-- 📱 **Mobile-First PWA**: Install it on your phone's home screen for a native app experience.
-- ⚡️ **Offline-First Architecture**: Everything saves instantly to local IndexedDB for zero latency, then syncs quietly to Supabase in the background when you have internet.
-- ☀️ **Morning & Evening Routines**: Step-by-step flows to set your daily intent, carry over tasks, and wind down at night.
-- ✅ **Task Management**: Simple, gesture-based task list with automatic next-day carry-over.
-- 💰 **Finance Tracking**: Log expenses and income against a daily budget.
-- 🎯 **Goals**: Track progress on daily, weekly, or monthly habits.
-- 📚 **Library**: Manage your reading list and track book progress.
-- 🗓️ **Time-Blocked Agenda**: Plan your day out in chunks.
-- 📥 **Inbox & Notes**: Capture passing thoughts instantly and process them later into tasks or freewriting markdown notes.
-- 🔍 **Global Search**: Instantly find tasks, notes, books, and thoughts across the entire system.
-- 💾 **Data Ownership**: Export your entire Kairo data as a JSON backup or CSV at any time.
+## Local development
 
-## Tech Stack
+Prerequisites: Node.js 20+ and a Supabase project you control. Do not point local development at production data.
 
-- **Framework**: React 18 + Vite
-- **Styling**: Tailwind CSS v4 + Tailwind Typography
-- **Database (Cloud)**: Supabase (PostgreSQL)
-- **Database (Local)**: Dexie.js (IndexedDB wrapper)
-- **State & Sync**: Zustand (global state) + TanStack Query (mutations) + custom background Sync Queue.
-- **PWA**: `vite-plugin-pwa` + Workbox
-- **Icons**: Lucide React
-- **UI Components**: Radix UI Primitives
-
-## Getting Started
-
-### Prerequisites
-- Node.js (v18+)
-- A Supabase Project
-
-### 1. Database Setup
-1. Go to your Supabase project dashboard.
-2. Run the SQL script found in `supabase_schema.sql` in the SQL Editor. This will create all 12 necessary tables, row-level security (RLS) policies, and database triggers.
-
-### 2. Environment Variables
-Create a `.env.local` file in the root directory:
-```env
-VITE_SUPABASE_URL=your_supabase_project_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-```
-
-### 3. Installation
 ```bash
+cp .env.example .env.local
+# Fill only the VITE_ public values in .env.local.
 npm install
-```
-
-### 4. Run Development Server
-```bash
 npm run dev
 ```
-Open `http://localhost:5173` in your browser.
 
-### 5. Build for Production
+Database setup is migration-based. Review `supabase/migrations/` in timestamp order and apply them to a disposable/staging Supabase project first. The legacy `supabase_schema.sql` is retained for historical reference and should not be treated as the complete production schema.
+
+Server-only secrets belong in Supabase Edge Function secrets or GitHub Actions secrets. Never commit `.env`, private keys, signing keystores, or service-role keys.
+
+## Checks
+
 ```bash
+npm test
+npm run check:i18n
+npx tsc --noEmit
+npx eslint src
 npm run build
-npm run preview
 ```
 
-## Architecture Notes
+`npm run verify` runs type-checking, ESLint, i18n parity/missing-key checks, and a production build.
 
-### Optimistic Updates
-Every data mutation (adding a task, logging a transaction) updates local IndexedDB instantly. A background queue (`src/db/syncQueue.ts`) then pushes the change to Supabase. If the user is offline, the queue waits until the connection is restored.
+## Architecture
 
-### Time Travel
-The app operates strictly on a `selectedDate` state. Navigating through the header calendar changes this date, and the entire app (tasks, finance, agenda) instantly shifts to show that day's data without refetching from the server.
+- Supabase is the source of truth: reads and writes go directly through
+  TanStack Query, with Realtime invalidation per user. There is no local
+  database or offline queue — without a connection, operations fail
+  visibly and can be retried.
+- Soft deletes (`deleted_at`) power Trash/restore flows.
+- Supabase RLS is the authorization boundary. Client code must never use a service-role key.
+- MCP access, when deployed, runs as the authorizing user through OAuth and scoped agent grants; see `docs/mcp/` when present.
+- French mode localizes product UI, accessibility labels, dates/numbers/currencies, notifications, and emails. User-authored content remains unchanged.
+
+## Overhaul status
+
+The current overhaul plan, audits, and progress live in `docs/overhaul/`. Production deployment, credential rotation, Git history cleanup, and production Supabase changes require explicit owner approval.
 
 ## License
+
 MIT

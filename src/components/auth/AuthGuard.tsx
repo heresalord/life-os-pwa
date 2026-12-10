@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
-import { DbProvider } from '../../db/DbContext'
+import { useRealtimeInvalidation } from '../../hooks/useRealtimeInvalidation'
+import { useTranslation } from '../../i18n'
 
 /**
  * AuthGuard — routing decisions based on profileStatus (A1).
@@ -18,14 +19,17 @@ import { DbProvider } from '../../db/DbContext'
  */
 export function AuthGuard() {
   const { user, profile, profileStatus } = useAuth()
+  // Online-first: Realtime invalidates React Query caches per user.
+  useRealtimeInvalidation()
   const location = useLocation()
+  const { t } = useTranslation()
 
   // ── Still waiting for the first server round-trip ──────────────────────
   // If we have a cached profile in state already (set synchronously from
   // localStorage before the fetch completes) we can skip the spinner.
   if (profileStatus === 'loading' && !profile && !user) {
     return (
-      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-3">
+      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-3" role="status" aria-label={t('shell.common.loading_app')}>
         <div className="text-3xl font-display text-accent">Kairo</div>
         <div className="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
       </div>
@@ -35,7 +39,7 @@ export function AuthGuard() {
   // ── Show loading spinner only while we truly have nothing to show ──────
   if (profileStatus === 'loading' && !user) {
     return (
-      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-3">
+      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-3" role="status" aria-label={t('shell.common.loading_app')}>
         <div className="text-3xl font-display text-accent">Kairo</div>
         <div className="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
       </div>
@@ -45,6 +49,17 @@ export function AuthGuard() {
   // ── No session at all → sign in ────────────────────────────────────────
   if (!user) {
     return <Navigate to="/signin" state={{ from: location }} replace />
+  }
+
+  // A profile belonging to a previous account must never drive routing
+  // (or render) for the current user.
+  if (profile && profile.id !== user.id) {
+    return (
+      <div className="min-h-screen bg-bg flex flex-col items-center justify-center gap-3">
+        <div className="text-3xl font-display text-accent">Kairo</div>
+        <div className="w-5 h-5 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
+      </div>
+    )
   }
 
   const isOnboarding = location.pathname === '/onboarding'
@@ -69,9 +84,5 @@ export function AuthGuard() {
   // ── Still loading but we have a user — render the app optimistically ───
   // This handles: (a) cached profile was restored before server responded,
   // (b) profile status is 'unknown' due to network failure.
-  return (
-    <DbProvider userId={user.id}>
-      <Outlet />
-    </DbProvider>
-  )
+  return <Outlet />
 }

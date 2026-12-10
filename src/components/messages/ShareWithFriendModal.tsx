@@ -3,7 +3,8 @@ import { Send, X, AlertCircle } from 'lucide-react'
 import { useFriendsQuery } from '../../hooks/useFriendsQuery'
 import { getOrCreateDirectConversation, sendMessage } from '../../api/messages'
 import { haptic } from '../../lib/haptic'
-import type { MessageAttachment } from '../../db/schema'
+import type { MessageAttachment } from '../../types/models'
+import { useTranslation } from '../../i18n'
 
 interface Props {
   open: boolean
@@ -20,6 +21,7 @@ export function ShareWithFriendModal({
   onClose,
   onSuccess,
 }: Props) {
+  const { t } = useTranslation()
   const { data: friends = [], isLoading } = useFriendsQuery()
   const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null)
   const [optionalText, setOptionalText] = useState('')
@@ -52,7 +54,7 @@ export function ShareWithFriendModal({
       onClose()
     } catch (err: unknown) {
       console.error('[ShareWithFriend] Send error:', err)
-      setErrorMsg((err as Error)?.message || 'Failed to send')
+      setErrorMsg(t('domains.messages.shareSendFailed'))
       haptic('error')
     } finally {
       setSending(false)
@@ -60,19 +62,21 @@ export function ShareWithFriendModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-      <div className="bg-surface border border-border rounded-3xl w-full max-w-sm p-6 shadow-2xl space-y-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={onClose} onKeyDown={e => { if (e.key === 'Escape') onClose() }}>
+      <div role="dialog" aria-modal="true" aria-label={t('domains.messages.sendToFriend')} onClick={e => e.stopPropagation()} className="bg-surface border border-border rounded-3xl w-full max-w-sm p-6 shadow-2xl space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-base font-semibold text-text">Send to a Friend</h3>
+            <h3 className="text-base font-semibold text-text">{t('domains.messages.sendToFriend')}</h3>
             <p className="text-xs text-text-muted truncate max-w-[240px]">
-              Sharing: {attachmentTitle}
+              {t('domains.messages.sharingItem', { title: attachmentTitle })}
             </p>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+            aria-label={t('common.close')}
+            title={t('common.close')}
+            className="p-1 min-w-11 min-h-11 flex items-center justify-center rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
           >
             <X size={16} />
           </button>
@@ -80,13 +84,13 @@ export function ShareWithFriendModal({
 
         {/* Friend Selection */}
         <div className="space-y-2">
-          <label className="text-xs font-medium text-text-secondary">Select Friend</label>
-          <div className="max-h-48 overflow-y-auto space-y-1.5 border border-border/80 rounded-2xl p-2 bg-surface-2/40">
+          <span id="share-friend-label" className="text-xs font-medium text-text-secondary">{t('domains.messages.selectFriend')}</span>
+          <div role="listbox" aria-labelledby="share-friend-label" className="max-h-48 overflow-y-auto space-y-1.5 border border-border/80 rounded-2xl p-2 bg-surface-2/40">
             {isLoading ? (
-              <div className="p-4 text-center text-xs text-text-muted">Loading friends…</div>
+              <div role="status" className="p-4 text-center text-xs text-text-muted">{t('domains.messages.loadingFriends')}</div>
             ) : friends.length === 0 ? (
               <div className="p-4 text-center text-xs text-text-muted">
-                No friends found. Connect with a friend first.
+                {t('domains.messages.noFriendsFound')}
               </div>
             ) : (
               friends.map(f => {
@@ -95,6 +99,8 @@ export function ShareWithFriendModal({
                   <button
                     key={f.id}
                     type="button"
+                    role="option"
+                    aria-selected={isSelected}
                     onClick={() => setSelectedFriendId(f.id)}
                     className={`w-full p-2.5 rounded-xl text-left flex items-center gap-3 transition-colors ${
                       isSelected
@@ -109,7 +115,7 @@ export function ShareWithFriendModal({
                       <div className="text-xs font-semibold text-text truncate">
                         {f.display_name || f.username}
                       </div>
-                      <div className="text-[11px] text-text-muted truncate">
+                      <div className="text-xs text-text-muted truncate">
                         @{f.username}
                       </div>
                     </div>
@@ -122,19 +128,20 @@ export function ShareWithFriendModal({
 
         {/* Optional note */}
         <div className="space-y-1.5">
-          <label className="text-xs font-medium text-text-secondary">Add a message (optional)</label>
+          <label htmlFor="share-optional-message" className="text-xs font-medium text-text-secondary">{t('domains.messages.addMessageOptional')}</label>
           <input
+            id="share-optional-message"
             type="text"
             value={optionalText}
             onChange={e => setOptionalText(e.target.value)}
-            placeholder="Hey, check this out…"
+            placeholder={t('domains.messages.sharePlaceholder')}
             maxLength={200}
-            className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-xs text-text placeholder:text-text-muted focus:outline-none focus:border-accent"
+            className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-xs text-text placeholder:text-text-muted focus:border-accent"
           />
         </div>
 
         {errorMsg && (
-          <div className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger flex items-center gap-2">
+          <div role="alert" className="p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger flex items-center gap-2">
             <AlertCircle size={14} className="flex-shrink-0" />
             <span>{errorMsg}</span>
           </div>
@@ -142,21 +149,21 @@ export function ShareWithFriendModal({
 
         {/* Send Button */}
         <div className="flex items-center gap-2 pt-2">
-          <button
+          <button aria-label={t('common.cancel')}
             type="button"
             onClick={onClose}
-            className="flex-1 py-2.5 px-3 rounded-xl border border-border text-xs font-medium text-text-secondary hover:bg-surface-2 transition-colors"
+            className="flex-1 py-2.5 px-3 min-h-11 rounded-xl border border-border text-xs font-medium text-text-secondary hover:bg-surface-2 transition-colors"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
-          <button
+          <button aria-label={sending ? t('domains.messages.sending') : t('domains.messages.send')}
             type="button"
             onClick={handleSend}
             disabled={!selectedFriendId || sending}
-            className="flex-1 py-2.5 px-3 rounded-xl bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm"
+            className="flex-1 py-2.5 px-3 min-h-11 rounded-xl bg-accent text-white text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm"
           >
             <Send size={13} />
-            <span>{sending ? 'Sending…' : 'Send'}</span>
+            <span>{sending ? t('domains.messages.sending') : t('domains.messages.send')}</span>
           </button>
         </div>
       </div>

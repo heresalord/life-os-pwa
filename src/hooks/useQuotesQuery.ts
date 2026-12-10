@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
 import { useAuth } from './useAuth'
 import { QK } from '../lib/queryKeys'
+import { selectRows } from '../lib/online'
+import type { Book, Quote } from '../types/models'
 
 export interface QuoteWithBook {
   id: string
@@ -15,31 +16,26 @@ export interface QuoteWithBook {
   book_author?: string | null
 }
 
-/**
- * Fetch quotes from Dexie. If bookId is provided, only quotes for that book are returned.
- */
 export function useQuotesQuery(bookId?: string | null) {
-  const db = useDb()
   const { user } = useAuth()
   return useQuery<QuoteWithBook[]>({
     queryKey: QK.quotes(user?.id ?? '', bookId),
     enabled: !!user,
     staleTime: 30_000,
     queryFn: async () => {
-      // created_at is not a Dexie index on quotes — fetch, filter tombstones, then sort in memory
-      const rawQuotes = bookId
-        ? await db.quotes.where('book_id').equals(bookId).toArray()
-        : await db.quotes.toArray()
-
-      const localQuotes = rawQuotes
-        .filter(q => !(q as { deleted_at?: string | null }).deleted_at)
-        .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
-
-      const bookIds = [...new Set(localQuotes.map(q => q.book_id))]
-      const books = await db.books.bulkGet(bookIds)
-      const bookMap = Object.fromEntries(books.filter(Boolean).map(b => [b!.id, b!]))
-
-      return localQuotes.map(q => ({
+      const quotes = await selectRows<Quote>('quotes', user!.id, q => {
+        let query = q.order('created_at', { ascending: false })
+        if (bookId) query = query.eq('book_id', bookId)
+        return query
+      })
+      const bookIds = [...new Set(quotes.map(q => q.book_id))]
+      const books = bookIds.length
+        ? await selectRows<Book>('books', user!.id, q => q.in('id', bookIds), {
+            includeDeleted: true,
+          })
+        : []
+      const bookMap = Object.fromEntries(books.map(b => [b.id, b]))
+      return quotes.map(q => ({
         ...q,
         book_title: bookMap[q.book_id]?.title ?? null,
         book_author: bookMap[q.book_id]?.author ?? null,

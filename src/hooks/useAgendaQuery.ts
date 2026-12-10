@@ -1,51 +1,28 @@
 import { useQuery } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
 import { useAuth } from './useAuth'
 import { QK } from '../lib/queryKeys'
-import type { AgendaBlock } from '../db/schema'
+import { doesAgendaRecurOn, type AgendaRecurrenceLike } from '../lib/domainHelpers'
+import { selectRows } from '../lib/online'
+import type { AgendaBlock } from '../types/models'
 
+/**
+ * Pure recurrence check (see domainHelpers.doesAgendaRecurOn): anchor date
+ * must itself match the pattern, end_date bounds the series, and per-date
+ * exceptions remove individual occurrences.
+ */
 export function doesBlockRecurOnDate(block: AgendaBlock, targetDate: string): boolean {
-  if (!block.recurrence) return false
-  if (targetDate < block.date) return false
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const rec = block.recurrence as any
-  if (rec.end_date && targetDate > rec.end_date) return false
-
-  const targetDt = new Date(targetDate + 'T12:00:00')
-  const targetDay = targetDt.getDay() // 0 = Sun, 1 = Mon, ..., 6 = Sat
-
-  switch (rec.type) {
-    case 'daily':
-      return true
-    case 'weekdays':
-      return targetDay >= 1 && targetDay <= 5
-    case 'weekly': {
-      // If user specified specific days array (e.g., [1] for Monday, or [1, 3, 5])
-      if (Array.isArray(rec.days) && rec.days.length > 0) {
-        return rec.days.includes(targetDay)
-      }
-      // Fallback: match day-of-week of the original block date
-      const originalDay = new Date(block.date + 'T12:00:00').getDay()
-      return targetDay === originalDay
-    }
-    case 'monthly': {
-      const originalDayOfMonth = new Date(block.date + 'T12:00:00').getDate()
-      return targetDt.getDate() === originalDayOfMonth
-    }
-    case 'yearly': {
-      const orig = new Date(block.date + 'T12:00:00')
-      return targetDt.getMonth() === orig.getMonth() && targetDt.getDate() === orig.getDate()
-    }
-    default:
-      return false
-  }
+  return doesAgendaRecurOn(
+    {
+      date: block.date,
+      recurrence: block.recurrence as AgendaRecurrenceLike | null,
+    },
+    targetDate
+  )
 }
 
 function expandRecurringBlocks(allBlocks: AgendaBlock[], date: string): AgendaBlock[] {
-  const recurring = allBlocks.filter(b => b.recurrence && b.date !== date)
-  return recurring
-    .filter(b => doesBlockRecurOnDate(b, date))
+  return allBlocks
+    .filter(b => b.recurrence && b.date !== date && doesBlockRecurOnDate(b, date))
     .map(b => ({
       ...b,
       date,
@@ -54,17 +31,18 @@ function expandRecurringBlocks(allBlocks: AgendaBlock[], date: string): AgendaBl
 }
 
 export function useAgendaQuery(date: string) {
-  const db = useDb()
   const { user } = useAuth()
   return useQuery({
     queryKey: QK.agenda(date, user?.id ?? ''),
     enabled: !!user,
     staleTime: 30_000,
     queryFn: async () => {
-      const allBlocks = (await db.agenda_blocks.toArray()).filter(
-        b => !(b as { deleted_at?: string | null }).deleted_at
+      // Recurring series are anchored on other dates, so fetch the user's
+      // blocks and expand occurrences for the requested date.
+      const allBlocks = await selectRows<AgendaBlock>('agenda_blocks', user!.id)
+      const local = allBlocks.filter(
+        b => b.date === date && (!b.recurrence || doesBlockRecurOnDate(b, date))
       )
-      const local = allBlocks.filter(b => b.date === date)
       const expandedRecurring = expandRecurringBlocks(allBlocks, date)
 
       return [...local, ...expandedRecurring].sort((a, b) => {

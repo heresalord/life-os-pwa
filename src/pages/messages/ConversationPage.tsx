@@ -25,9 +25,14 @@ import { AttachmentBubbleCard } from '../../components/messages/AttachmentBubble
 import { SendAttachmentModal } from '../../components/messages/SendAttachmentModal'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { haptic } from '../../lib/haptic'
-import type { Message, MessageAttachment } from '../../db/schema'
+import type { Message, MessageAttachment } from '../../types/models'
+import { useTranslation, type Translate } from '../../i18n'
 
-function formatDateHeader(isoString: string): string {
+function formatDateHeader(
+  isoString: string,
+  t: Translate,
+  formatDate: (value: Date | string | number, options?: Intl.DateTimeFormatOptions) => string,
+): string {
   const d = new Date(isoString)
   const now = new Date()
   const isToday =
@@ -35,7 +40,7 @@ function formatDateHeader(isoString: string): string {
     d.getMonth() === now.getMonth() &&
     d.getFullYear() === now.getFullYear()
 
-  if (isToday) return 'Today'
+  if (isToday) return t('common.today')
 
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
@@ -44,17 +49,14 @@ function formatDateHeader(isoString: string): string {
     d.getMonth() === yesterday.getMonth() &&
     d.getFullYear() === yesterday.getFullYear()
   ) {
-    return 'Yesterday'
+    return t('common.yesterday')
   }
 
-  return d.toLocaleDateString([], {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  })
+  return formatDate(d, { weekday: 'short', month: 'short', day: 'numeric' })
 }
 
 export function ConversationPage() {
+  const { t, formatDate } = useTranslation()
   const { id: conversationId } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -80,6 +82,7 @@ export function ConversationPage() {
   // Confirmation dialogs
   const [confirmUnsendId, setConfirmUnsendId] = useState<string | null>(null)
   const [confirmBlockOpen, setConfirmBlockOpen] = useState(false)
+  const [errorNotice, setErrorNotice] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -92,7 +95,7 @@ export function ConversationPage() {
   }, [messages.length])
 
   const peerDisplayName =
-    conversation?.peer_display_name || conversation?.peer_username || 'Friend'
+    conversation?.peer_display_name || conversation?.peer_username || t('domains.messages.friendFallback')
   const peerInitials = peerDisplayName.slice(0, 2).toUpperCase()
   const peerLastReadAt = conversation?.peer_last_read_at
 
@@ -127,6 +130,9 @@ export function ConversationPage() {
       })
     } catch (err: unknown) {
       console.error('[ConversationPage] Send failed:', err)
+      setInputText(toSendText || '')
+      setStagedAttachment(toSendAttachment)
+      setErrorNotice(t('domains.messages.sendFailed'))
     }
   }
 
@@ -160,7 +166,8 @@ export function ConversationPage() {
       })
       setEditingMessage(null)
     } catch (err: unknown) {
-      alert((err as Error)?.message || 'Failed to edit message')
+      console.error('[ConversationPage] Edit failed:', err)
+      setErrorNotice(t('domains.messages.editFailed'))
     }
   }
 
@@ -172,7 +179,8 @@ export function ConversationPage() {
       setConfirmUnsendId(null)
       setActiveMessageMenuId(null)
     } catch (err: unknown) {
-      alert((err as Error)?.message || 'Failed to unsend message')
+      console.error('[ConversationPage] Unsend failed:', err)
+      setErrorNotice(t('domains.messages.unsendFailed'))
     }
   }
 
@@ -184,7 +192,8 @@ export function ConversationPage() {
       setConfirmBlockOpen(false)
       navigate('/messages')
     } catch (err: unknown) {
-      alert((err as Error)?.message || 'Failed to block user')
+      console.error('[ConversationPage] Block failed:', err)
+      setErrorNotice(t('domains.messages.blockFailed'))
     }
   }
 
@@ -195,10 +204,10 @@ export function ConversationPage() {
         <button
           onClick={() => navigate('/messages')}
           className="flex items-center gap-1 text-accent hover:text-accent/80 font-medium text-sm py-1 pr-2 rounded-lg transition-colors active:scale-95"
-          aria-label="Back to Messages"
+          aria-label={t('domains.messages.backToMessages')} title={t('domains.messages.backToMessages')}
         >
           <ChevronLeft size={22} className="-ml-1" />
-          <span className="hidden sm:inline">Messages</span>
+          <span className="hidden sm:inline">{t('domains.messages.title')}</span>
         </button>
 
         {/* Contact Info (Center) */}
@@ -218,7 +227,7 @@ export function ConversationPage() {
             {peerDisplayName}
           </span>
           {conversation?.peer_username && (
-            <span className="text-[10px] text-text-muted truncate">
+            <span className="text-xs text-text-muted truncate">
               @{conversation.peer_username}
             </span>
           )}
@@ -228,16 +237,20 @@ export function ConversationPage() {
         <div className="relative">
           <button
             onClick={() => setMenuOpen(!menuOpen)}
-            className="p-2 rounded-full text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
-            title="Options"
+            onKeyDown={e => { if (e.key === 'Escape') setMenuOpen(false) }}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label={t('domains.messages.options')}
+            className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-full text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+            title={t('domains.messages.options')}
           >
             <MoreVertical size={18} />
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-full mt-1 w-48 bg-surface border border-border rounded-2xl shadow-xl py-1 z-30 animate-fade-in divide-y divide-border/60">
-              <div className="px-3 py-2 text-[11px] text-text-muted font-medium">
-                Chat settings
+            <div role="menu" aria-label={t('domains.messages.chatSettings')} className="absolute right-0 top-full mt-1 w-60 max-w-[calc(100vw-2rem)] bg-surface border border-border rounded-2xl shadow-xl py-1 z-30 animate-fade-in divide-y divide-border/60">
+              <div className="px-3 py-2 text-xs text-text-muted font-medium">
+                {t('domains.messages.chatSettings')}
               </div>
               <button
                 onClick={() => {
@@ -249,25 +262,34 @@ export function ConversationPage() {
                   }
                   setMenuOpen(false)
                 }}
-                className="w-full px-3 py-2 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2 transition-colors"
+                role="menuitem" className="w-full px-3 py-2 min-h-11 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2 transition-colors"
               >
                 <BellOff size={14} className="text-text-muted" />
-                <span>{conversation?.muted ? 'Unmute' : 'Mute Notifications'}</span>
+                <span className="break-words">{conversation?.muted ? t('domains.messages.unmute') : t('domains.messages.mute')}</span>
               </button>
               <button
                 onClick={() => {
                   setConfirmBlockOpen(true)
                   setMenuOpen(false)
                 }}
-                className="w-full px-3 py-2 text-left text-xs text-danger hover:bg-danger/10 flex items-center gap-2 transition-colors"
+                role="menuitem" className="w-full px-3 py-2 min-h-11 text-left text-xs text-danger hover:bg-danger/10 flex items-center gap-2 transition-colors"
               >
                 <Ban size={14} />
-                <span>Block User</span>
+                <span className="break-words">{t('domains.messages.blockUser')}</span>
               </button>
             </div>
           )}
         </div>
       </div>
+
+      {errorNotice && (
+        <div role="alert" className="mx-4 mt-3 p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger flex items-center justify-between gap-2 flex-shrink-0">
+          <span>{errorNotice}</span>
+          <button onClick={() => setErrorNotice(null)} aria-label={t('domains.messages.dismissError')} className="p-1 min-w-8 min-h-8 flex items-center justify-center rounded-lg hover:bg-danger/10">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* ── Message Bubble Stream ─────────────────────────────────── */}
       <div
@@ -275,7 +297,7 @@ export function ConversationPage() {
         className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-bg/50"
       >
         {isLoading ? (
-          <div className="flex items-center justify-center h-full">
+          <div role="status" aria-label={t('domains.messages.loadingMessages')} className="flex items-center justify-center h-full">
             <div className="w-6 h-6 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
           </div>
         ) : messages.length === 0 ? (
@@ -284,10 +306,10 @@ export function ConversationPage() {
               <span className="text-xl">👋</span>
             </div>
             <h4 className="text-sm font-semibold text-text mb-1">
-              Start chatting with {peerDisplayName}
+              {t('domains.messages.startChatting', { name: peerDisplayName })}
             </h4>
             <p className="text-xs text-text-muted max-w-xs">
-              Say hello or tap the <span className="font-bold text-accent">+</span> button below to share a note, task, or inbox idea.
+              {t('domains.messages.emptyHint')}
             </p>
           </div>
         ) : (
@@ -322,8 +344,8 @@ export function ConversationPage() {
                 {/* Centered Date Separator */}
                 {showDateHeader && (
                   <div className="flex justify-center my-3">
-                    <span className="px-3 py-1 bg-surface-2/60 border border-border/40 text-[11px] font-medium text-text-muted rounded-full shadow-2xs">
-                      {formatDateHeader(msg.created_at)}
+                    <span className="px-3 py-1 bg-surface-2/60 border border-border/40 text-xs font-medium text-text-muted rounded-full shadow-2xs">
+                      {formatDateHeader(msg.created_at, t, formatDate)}
                     </span>
                   </div>
                 )}
@@ -337,7 +359,7 @@ export function ConversationPage() {
                   {/* Deleted message view */}
                   {isDeleted ? (
                     <div className="px-3.5 py-2 rounded-2xl border border-dashed border-border bg-surface-2/30 text-xs italic text-text-muted max-w-[80%]">
-                      {isMe ? 'You unsent a message' : 'Message unsent'}
+                      {isMe ? t('domains.messages.unsentByYou') : t('domains.messages.messageUnsent')}
                     </div>
                   ) : (
                     <div className="relative flex items-center gap-1.5 max-w-[82%] sm:max-w-[75%]">
@@ -349,7 +371,12 @@ export function ConversationPage() {
                               activeMessageMenuId === msg.id ? null : msg.id
                             )
                           }
-                          className="opacity-0 group-hover:opacity-100 p-1 text-text-muted hover:text-text rounded-full transition-opacity"
+                          onKeyDown={e => { if (e.key === 'Escape') setActiveMessageMenuId(null) }}
+                          aria-haspopup="menu"
+                          aria-expanded={activeMessageMenuId === msg.id}
+                          aria-label={t('domains.messages.messageActions')}
+                          title={t('domains.messages.messageActions')}
+                          className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1 min-w-9 min-h-9 flex items-center justify-center text-text-muted hover:text-text rounded-full transition-opacity"
                         >
                           <MoreVertical size={14} />
                         </button>
@@ -383,11 +410,11 @@ export function ConversationPage() {
                         {/* Edited Indicator */}
                         {msg.edited_at && (
                           <span
-                            className={`text-[9px] block text-right mt-0.5 ${
+                            className={`text-xs block text-right mt-0.5 ${
                               isMe ? 'text-white/70' : 'text-text-muted'
                             }`}
                           >
-                            (edited)
+                            {t('domains.messages.edited')}
                           </span>
                         )}
                       </div>
@@ -400,7 +427,12 @@ export function ConversationPage() {
                               activeMessageMenuId === msg.id ? null : msg.id
                             )
                           }
-                          className="opacity-0 group-hover:opacity-100 p-1 text-text-muted hover:text-text rounded-full transition-opacity"
+                          onKeyDown={e => { if (e.key === 'Escape') setActiveMessageMenuId(null) }}
+                          aria-haspopup="menu"
+                          aria-expanded={activeMessageMenuId === msg.id}
+                          aria-label={t('domains.messages.messageActions')}
+                          title={t('domains.messages.messageActions')}
+                          className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1 min-w-9 min-h-9 flex items-center justify-center text-text-muted hover:text-text rounded-full transition-opacity"
                         >
                           <MoreVertical size={14} />
                         </button>
@@ -409,27 +441,29 @@ export function ConversationPage() {
                       {/* Context Popover Menu */}
                       {activeMessageMenuId === msg.id && (
                         <div
-                          className={`absolute bottom-full mb-1 z-30 bg-surface border border-border rounded-xl shadow-xl py-1 min-w-[130px] animate-fade-in ${
+                          role="menu"
+                          aria-label={t('domains.messages.messageActions')}
+                          className={`absolute bottom-full mb-1 z-30 bg-surface border border-border rounded-xl shadow-xl py-1 min-w-[160px] animate-fade-in ${
                             isMe ? 'right-0' : 'left-0'
                           }`}
                         >
                           {msg.body && (
                             <button
                               onClick={() => handleCopyText(msg.body)}
-                              className="w-full px-3 py-1.5 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2"
+                              role="menuitem" className="w-full px-3 py-1.5 min-h-10 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2"
                             >
                               <Copy size={13} />
-                              <span>Copy</span>
+                              <span>{t('domains.messages.copy')}</span>
                             </button>
                           )}
 
                           {canEdit && (
                             <button
                               onClick={() => handleStartEdit(msg)}
-                              className="w-full px-3 py-1.5 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2"
+                              role="menuitem" className="w-full px-3 py-1.5 min-h-10 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2"
                             >
                               <Edit2 size={13} />
-                              <span>Edit</span>
+                              <span>{t('common.edit')}</span>
                             </button>
                           )}
 
@@ -439,10 +473,10 @@ export function ConversationPage() {
                                 setConfirmUnsendId(msg.id)
                                 setActiveMessageMenuId(null)
                               }}
-                              className="w-full px-3 py-1.5 text-left text-xs text-danger hover:bg-danger/10 flex items-center gap-2"
+                              role="menuitem" className="w-full px-3 py-1.5 min-h-10 text-left text-xs text-danger hover:bg-danger/10 flex items-center gap-2"
                             >
                               <Trash2 size={13} />
-                              <span>Unsend</span>
+                              <span>{t('domains.messages.unsend')}</span>
                             </button>
                           )}
                         </div>
@@ -452,21 +486,21 @@ export function ConversationPage() {
 
                   {/* Delivery / Read / Sending status for latest sent message */}
                   {isMe && isLatestSent && !isDeleted && (
-                    <div className="flex items-center gap-1 text-[10px] text-text-muted mt-1 px-1">
+                    <div className="flex items-center gap-1 text-xs text-text-muted mt-1 px-1">
                       {isOptimistic ? (
                         <>
                           <Clock size={11} className="animate-spin text-accent" />
-                          <span>Sending...</span>
+                          <span>{t('domains.messages.sending')}</span>
                         </>
                       ) : isRead ? (
                         <>
                           <CheckCheck size={12} className="text-[#007AFF]" />
-                          <span>Read</span>
+                          <span>{t('domains.messages.read')}</span>
                         </>
                       ) : (
                         <>
                           <Check size={12} />
-                          <span>Delivered</span>
+                          <span>{t('domains.messages.delivered')}</span>
                         </>
                       )}
                     </div>
@@ -482,26 +516,30 @@ export function ConversationPage() {
       {editingMessage && (
         <div className="p-3 bg-surface border-t border-border flex items-center gap-2 animate-slide-up">
           <div className="flex-1">
-            <span className="text-[10px] font-semibold text-accent uppercase tracking-wider block mb-1">
-              Editing Message
+            <span className="text-xs font-semibold text-accent uppercase tracking-wider block mb-1">
+              {t('domains.messages.editingMessage')}
             </span>
             <input
               type="text"
+              aria-label={t('domains.messages.editMessageLabel')}
               value={editBodyText}
               onChange={e => setEditBodyText(e.target.value)}
-              className="w-full bg-surface-2 border border-border rounded-xl px-3 py-1.5 text-xs text-text focus:outline-none focus:border-accent"
+              className="w-full bg-surface-2 border border-border rounded-xl px-3 py-1.5 text-xs text-text focus:border-accent"
               autoFocus
             />
           </div>
           <button
             onClick={handleSaveEdit}
-            className="px-3 py-1.5 bg-accent text-white rounded-xl text-xs font-semibold hover:bg-accent/90"
+            aria-label={t('common.save')}
+            className="px-3 py-1.5 min-h-11 bg-accent text-white rounded-xl text-xs font-semibold hover:bg-accent/90"
           >
-            Save
+            {t('common.save')}
           </button>
           <button
             onClick={() => setEditingMessage(null)}
-            className="p-1.5 text-text-muted hover:text-text rounded-xl"
+            aria-label={t('domains.messages.cancelEditing')}
+            title={t('domains.messages.cancelEditing')}
+            className="p-1.5 min-w-11 min-h-11 flex items-center justify-center text-text-muted hover:text-text rounded-xl"
           >
             <X size={16} />
           </button>
@@ -514,13 +552,16 @@ export function ConversationPage() {
           <div className="flex items-center gap-2 min-w-0">
             <Paperclip size={14} className="text-accent flex-shrink-0" />
             <span className="text-xs font-medium text-text truncate">
-              Attached: {stagedAttachment.type} ({String(stagedAttachment.snapshot.title || stagedAttachment.snapshot.text || 'Item')})
+              {t('domains.messages.attachedItem', {
+                type: t(`domains.messages.attachmentTypes.${stagedAttachment.type}`, stagedAttachment.type),
+                title: String(stagedAttachment.snapshot.title || stagedAttachment.snapshot.text || t('domains.messages.attachedItemFallback')),
+              })}
             </span>
           </div>
           <button
             onClick={() => setStagedAttachment(null)}
-            className="p-1 text-text-muted hover:text-danger rounded-full"
-            title="Remove attachment"
+            className="p-1 min-w-9 min-h-9 flex items-center justify-center text-text-muted hover:text-danger rounded-full"
+            title={t('domains.messages.removeAttachment')} aria-label={t('domains.messages.removeAttachment')}
           >
             <X size={14} />
           </button>
@@ -539,8 +580,8 @@ export function ConversationPage() {
             haptic('light')
             setAttachmentModalOpen(true)
           }}
-          className="w-9 h-9 rounded-full bg-surface-2 hover:bg-surface-3 text-text-secondary hover:text-text flex items-center justify-center transition-colors flex-shrink-0 active:scale-95"
-          title="Share Note, Task, or Inbox item"
+          className="w-11 h-11 rounded-full bg-surface-2 hover:bg-surface-3 text-text-secondary hover:text-text flex items-center justify-center transition-colors flex-shrink-0 active:scale-95"
+          title={t('domains.messages.shareItem')} aria-label={t('domains.messages.shareItem')}
         >
           <Plus size={19} />
         </button>
@@ -553,8 +594,8 @@ export function ConversationPage() {
             value={inputText}
             onChange={e => setInputText(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Message"
-            className="w-full bg-transparent text-sm text-text placeholder:text-text-muted resize-none focus:outline-none max-h-24 leading-relaxed font-body"
+            placeholder={t('domains.messages.messagePlaceholder')} aria-label={t('domains.messages.messageLabel')}
+            className="w-full bg-transparent text-sm text-text placeholder:text-text-muted resize-none max-h-24 leading-relaxed font-body"
           />
         </div>
 
@@ -562,12 +603,12 @@ export function ConversationPage() {
         <button
           type="submit"
           disabled={!inputText.trim() && !stagedAttachment}
-          className={`w-9 h-9 rounded-full flex items-center justify-center transition-all flex-shrink-0 active:scale-95 ${
+          className={`w-11 h-11 rounded-full flex items-center justify-center transition-all flex-shrink-0 active:scale-95 ${
             inputText.trim() || stagedAttachment
               ? 'bg-[#007AFF] text-white shadow-sm hover:bg-[#007AFF]/90'
               : 'bg-surface-2 text-text-muted/40 cursor-not-allowed'
           }`}
-          title="Send"
+          title={t('domains.messages.send')} aria-label={t('domains.messages.send')}
         >
           <ArrowUp size={18} strokeWidth={2.5} />
         </button>
@@ -587,9 +628,9 @@ export function ConversationPage() {
       <ConfirmDialog
         open={!!confirmUnsendId}
         onOpenChange={open => !open && setConfirmUnsendId(null)}
-        title="Unsend Message"
-        description="Are you sure you want to unsend this message? It will be removed for everyone in this chat."
-        confirmText="Unsend"
+        title={t('domains.messages.unsendTitle')}
+        description={t('domains.messages.unsendDescription')}
+        confirmText={t('domains.messages.unsend')} cancelLabel={t('common.cancel')}
         variant="danger"
         onConfirm={handleExecuteUnsend}
       />
@@ -598,9 +639,9 @@ export function ConversationPage() {
       <ConfirmDialog
         open={confirmBlockOpen}
         onOpenChange={setConfirmBlockOpen}
-        title="Block User"
-        description={`Are you sure you want to block ${peerDisplayName}? They will no longer be able to message you or see your profile.`}
-        confirmText="Block"
+        title={t('domains.messages.blockTitle')}
+        description={t('domains.messages.blockDescription', { name: peerDisplayName })}
+        confirmText={t('domains.messages.blockConfirm')} cancelLabel={t('common.cancel')}
         variant="danger"
         onConfirm={handleBlockPeer}
       />

@@ -16,8 +16,14 @@ import { useMessageMutations } from '../../hooks/useMessageMutations'
 import { useFriendsQuery } from '../../hooks/useFriendsQuery'
 import { getOrCreateDirectConversation } from '../../api/messages'
 import { haptic } from '../../lib/haptic'
+import { useTranslation, foldForSearch, type Translate } from '../../i18n'
 
-function formatMessageTime(isoString: string | null): string {
+function formatMessageTime(
+  isoString: string | null,
+  t: Translate,
+  formatTime: (value: Date | string | number) => string,
+  formatDate: (value: Date | string | number, options?: Intl.DateTimeFormatOptions) => string,
+): string {
   if (!isoString) return ''
   const date = new Date(isoString)
   const now = new Date()
@@ -29,7 +35,7 @@ function formatMessageTime(isoString: string | null): string {
     date.getFullYear() === now.getFullYear()
 
   if (isSameDay) {
-    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return formatTime(date)
   }
 
   // Yesterday
@@ -40,20 +46,21 @@ function formatMessageTime(isoString: string | null): string {
     date.getMonth() === yesterday.getMonth() &&
     date.getFullYear() === yesterday.getFullYear()
   ) {
-    return 'Yesterday'
+    return t('common.yesterday')
   }
 
   // Within past 6 days: e.g. "Monday"
   const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24))
   if (diffDays < 7) {
-    return date.toLocaleDateString([], { weekday: 'short' })
+    return formatDate(date, { weekday: 'short' })
   }
 
   // Else: "Nov 4" or "11/4/26"
-  return date.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return formatDate(date, { month: 'short', day: 'numeric' })
 }
 
 export function MessagesPage() {
+  const { t, formatTime, formatDate } = useTranslation()
   const navigate = useNavigate()
   const { conversations, isLoading } = useConversationsQuery()
   const { hideConversation, muteConversation } = useMessageMutations()
@@ -63,15 +70,16 @@ export function MessagesPage() {
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
   const [showComposeModal, setShowComposeModal] = useState(false)
   const [startingChat, setStartingChat] = useState<string | null>(null)
+  const [errorNotice, setErrorNotice] = useState<string | null>(null)
 
   // Filter conversations by peer display name, username, or message body
   const filteredConversations = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const q = foldForSearch(search.trim())
     if (!q) return conversations
     return conversations.filter(c => {
-      const name = (c.peer_display_name || '').toLowerCase()
-      const uname = (c.peer_username || '').toLowerCase()
-      const body = (c.latest_body || '').toLowerCase()
+      const name = foldForSearch(c.peer_display_name || '')
+      const uname = foldForSearch(c.peer_username || '')
+      const body = foldForSearch(c.latest_body || '')
       return name.includes(q) || uname.includes(q) || body.includes(q)
     })
   }, [conversations, search])
@@ -85,7 +93,7 @@ export function MessagesPage() {
       navigate(`/messages/${conversationId}`)
     } catch (err: unknown) {
       console.error('[Messages] Start chat error:', err)
-      alert((err as Error)?.message || 'Failed to start conversation')
+      setErrorNotice(t('domains.messages.startChatFailed'))
     } finally {
       setStartingChat(null)
     }
@@ -111,7 +119,7 @@ export function MessagesPage() {
       <div className="flex items-center justify-between pt-2 pb-4 px-1">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-text">
-            Messages
+            {t('domains.messages.title')}
           </h1>
         </div>
 
@@ -120,9 +128,9 @@ export function MessagesPage() {
             haptic('light')
             setShowComposeModal(true)
           }}
-          className="w-10 h-10 rounded-full bg-accent/10 hover:bg-accent/20 text-accent flex items-center justify-center transition-colors shadow-xs active:scale-95"
-          title="New Message"
-          aria-label="New Message"
+          className="w-11 h-11 rounded-full bg-accent/10 hover:bg-accent/20 text-accent flex items-center justify-center transition-colors shadow-xs active:scale-95"
+          title={t('domains.messages.newMessage')}
+          aria-label={t('domains.messages.newMessage')}
         >
           <SquarePen size={19} />
         </button>
@@ -139,19 +147,30 @@ export function MessagesPage() {
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search"
-            className="w-full bg-surface border border-border/80 focus:border-accent/40 rounded-2xl pl-10 pr-9 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none transition-all shadow-xs"
+            placeholder={t('common.search')} aria-label={t('common.search')}
+            className="w-full bg-surface border border-border/80 focus:border-accent/40 rounded-2xl pl-10 pr-9 py-2 text-sm text-text placeholder:text-text-muted transition-all shadow-xs"
           />
           {search && (
             <button
               onClick={() => setSearch('')}
-              className="absolute right-3 p-1 rounded-full text-text-muted hover:text-text"
+              aria-label={t('domains.messages.clearSearch')}
+              title={t('domains.messages.clearSearch')}
+              className="absolute right-2 p-2 min-w-8 min-h-8 flex items-center justify-center rounded-full text-text-muted hover:text-text"
             >
               <X size={14} />
             </button>
           )}
         </div>
       </div>
+
+      {errorNotice && (
+        <div role="alert" className="mb-4 p-3 bg-danger/10 border border-danger/30 rounded-xl text-xs text-danger flex items-center justify-between gap-2">
+          <span>{errorNotice}</span>
+          <button onClick={() => setErrorNotice(null)} aria-label={t('domains.messages.dismissError')} className="p-1 min-w-8 min-h-8 flex items-center justify-center rounded-lg hover:bg-danger/10">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Conversations List */}
       {isLoading ? (
@@ -175,12 +194,12 @@ export function MessagesPage() {
             <MessageSquare size={28} />
           </div>
           <h3 className="text-base font-semibold text-text mb-1">
-            {search ? 'No conversations found' : 'No Messages Yet'}
+            {search ? t('domains.messages.noConversationsFound') : t('domains.messages.noMessagesYet')}
           </h3>
           <p className="text-xs text-text-muted max-w-xs mb-6">
             {search
-              ? `No messages matched "${search}".`
-              : 'Chat directly with your friends and share notes, tasks, or inbox ideas in real time.'}
+              ? t('domains.messages.noMatch', { query: search })
+              : t('domains.messages.emptyBody')}
           </p>
           <div className="flex items-center gap-2">
             <button
@@ -191,14 +210,14 @@ export function MessagesPage() {
               className="px-4 py-2 bg-accent text-white font-medium text-xs rounded-xl hover:bg-accent/90 transition-colors shadow-sm flex items-center gap-1.5 active:scale-95"
             >
               <SquarePen size={14} />
-              <span>Start a conversation</span>
+              <span>{t('domains.messages.startConversation')}</span>
             </button>
             <button
               onClick={() => navigate('/friends')}
               className="px-4 py-2 bg-surface border border-border text-text font-medium text-xs rounded-xl hover:bg-surface-2 transition-colors flex items-center gap-1.5"
             >
               <Users size={14} />
-              <span>Find friends</span>
+              <span>{t('domains.messages.findFriends')}</span>
             </button>
           </div>
         </div>
@@ -206,19 +225,33 @@ export function MessagesPage() {
         <div className="bg-surface border border-border rounded-2xl divide-y divide-border/60 overflow-hidden shadow-xs">
           {filteredConversations.map(conv => {
             const displayName =
-              conv.peer_display_name || conv.peer_username || 'Friend'
+              conv.peer_display_name || conv.peer_username || t('domains.messages.friendFallback')
             const initials = displayName.slice(0, 2).toUpperCase()
             const hasUnread = (conv.unread_count || 0) > 0
             const preview =
               conv.latest_kind === 'attachment'
-                ? '📎 Shared an item'
-                : conv.latest_body || 'No messages yet'
-            const timeStr = formatMessageTime(conv.last_message_at)
+                ? t('domains.messages.sharedItemPreview')
+                : conv.latest_body || t('domains.messages.noMessagesPreview')
+            const timeStr = formatMessageTime(conv.last_message_at, t, formatTime, formatDate)
             const isMenuOpen = activeMenuId === conv.conversation_id
 
             return (
               <div
                 key={conv.conversation_id}
+                role="button"
+                tabIndex={0}
+                aria-label={
+                  t('domains.messages.openConversation', { name: displayName }) +
+                  (hasUnread ? `, ${t('domains.messages.unreadLabel', { count: conv.unread_count || 0 })}` : '') +
+                  (conv.muted ? `, ${t('domains.messages.mutedLabel')}` : '')
+                }
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    haptic('light')
+                    navigate(`/messages/${conv.conversation_id}`)
+                  }
+                }}
                 onClick={() => {
                   haptic('light')
                   navigate(`/messages/${conv.conversation_id}`)
@@ -261,10 +294,12 @@ export function MessagesPage() {
                         {displayName}
                       </span>
                       {conv.muted && (
-                        <BellOff
-                          size={12}
-                          className="text-text-muted flex-shrink-0"
-                        />
+                        <span role="img" aria-label={t('domains.messages.mutedLabel')} title={t('domains.messages.mutedLabel')}>
+                          <BellOff
+                            size={12}
+                            className="text-text-muted flex-shrink-0"
+                          />
+                        </span>
                       )}
                     </div>
 
@@ -301,31 +336,37 @@ export function MessagesPage() {
                         isMenuOpen ? null : conv.conversation_id
                       )
                     }
-                    className="p-1.5 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors opacity-70 group-hover:opacity-100"
-                    title="Options"
+                    onKeyDown={e => {
+                      if (e.key === 'Escape') setActiveMenuId(null)
+                    }}
+                    aria-haspopup="menu"
+                    aria-expanded={isMenuOpen}
+                    aria-label={t('domains.messages.optionsFor', { name: displayName })}
+                    className="p-1.5 min-w-11 min-h-11 flex items-center justify-center rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors opacity-100 sm:opacity-70 sm:group-hover:opacity-100 focus-visible:opacity-100"
+                    title={t('domains.messages.options')}
                   >
                     <MoreVertical size={16} />
                   </button>
 
                   {isMenuOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-44 bg-surface border border-border rounded-xl shadow-xl py-1 z-20 animate-fade-in">
+                    <div role="menu" aria-label={t('domains.messages.optionsFor', { name: displayName })} className="absolute right-0 top-full mt-1 w-56 max-w-[calc(100vw-2rem)] bg-surface border border-border rounded-xl shadow-xl py-1 z-20 animate-fade-in">
                       <button
                         onClick={e =>
                           handleMute(conv.conversation_id, conv.muted, e)
                         }
-                        className="w-full px-3 py-2 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2"
+                        role="menuitem" className="w-full px-3 py-2 min-h-11 text-left text-xs text-text hover:bg-surface-2 flex items-center gap-2"
                       >
                         <BellOff size={14} className="text-text-muted" />
-                        <span>{conv.muted ? 'Unmute' : 'Mute Notifications'}</span>
+                        <span className="break-words">{conv.muted ? t('domains.messages.unmute') : t('domains.messages.mute')}</span>
                       </button>
                       <button
                         onClick={e =>
                           handleHide(conv.conversation_id, e)
                         }
-                        className="w-full px-3 py-2 text-left text-xs text-danger hover:bg-danger/10 flex items-center gap-2"
+                        role="menuitem" className="w-full px-3 py-2 min-h-11 text-left text-xs text-danger hover:bg-danger/10 flex items-center gap-2"
                       >
                         <EyeOff size={14} />
-                        <span>Hide Conversation</span>
+                        <span className="break-words">{t('domains.messages.hideConversation')}</span>
                       </button>
                     </div>
                   )}
@@ -338,25 +379,27 @@ export function MessagesPage() {
 
       {/* Compose / Pick Friend Modal */}
       {showComposeModal && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-surface border border-border rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={() => setShowComposeModal(false)} onKeyDown={e => { if (e.key === 'Escape') setShowComposeModal(false) }}>
+          <div role="dialog" aria-modal="true" aria-label={t('domains.messages.newMessage')} onClick={e => e.stopPropagation()} className="bg-surface border border-border rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[80vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <SquarePen size={18} className="text-accent" />
                 <h3 className="text-base font-semibold text-text">
-                  New Message
+                  {t('domains.messages.newMessage')}
                 </h3>
               </div>
               <button
                 onClick={() => setShowComposeModal(false)}
-                className="p-1.5 rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+                aria-label={t('common.close')}
+                title={t('common.close')}
+                className="p-1.5 min-w-11 min-h-11 flex items-center justify-center rounded-lg text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
               >
                 <X size={16} />
               </button>
             </div>
 
             <div className="p-3 bg-surface-2/30 border-b border-border text-xs text-text-muted">
-              Choose a friend to start chatting
+              {t('domains.messages.chooseFriend')}
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-border/60 p-2">
@@ -364,10 +407,10 @@ export function MessagesPage() {
                 <div className="py-12 px-4 text-center">
                   <Users size={32} className="mx-auto text-text-muted mb-2 opacity-50" />
                   <p className="text-sm font-semibold text-text mb-1">
-                    No friends added yet
+                    {t('domains.messages.noFriendsYet')}
                   </p>
                   <p className="text-xs text-text-muted mb-4">
-                    Add friends first to start a conversation.
+                    {t('domains.messages.addFriendsFirst')}
                   </p>
                   <button
                     onClick={() => {
@@ -376,7 +419,7 @@ export function MessagesPage() {
                     }}
                     className="px-4 py-2 bg-accent text-white rounded-xl text-xs font-semibold hover:bg-accent/90"
                   >
-                    Add Friends
+                    {t('domains.messages.addFriends')}
                   </button>
                 </div>
               ) : (

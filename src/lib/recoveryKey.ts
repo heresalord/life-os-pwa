@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { callRpc } from './rpc'
 
 // ── Master Recovery Key Utilities (BIP-39 standard wordlist) ─────────────────
 
@@ -351,8 +351,7 @@ export async function markUserRecoveryKeyVerified(
   }
 
   const hash = await hashRecoveryPhrase(phrase, email)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (supabase as any).rpc('set_recovery_key_hash', { p_hash: hash })
+  const { error } = await callRpc('set_recovery_key_hash', { p_hash: hash })
   if (error) {
     throw new Error(error.message || 'Failed to save recovery key to server.')
   }
@@ -391,8 +390,7 @@ export async function syncRecoveryKeyStatusFromServer(userId: string): Promise<b
   }
 
   try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (supabase as any).rpc('has_recovery_key')
+    const { data, error } = await callRpc<boolean>('has_recovery_key')
     if (error) {
       return isUserRecoveryKeyVerified(userId)
     }

@@ -3,8 +3,10 @@ import { Target } from 'lucide-react'
 import { useGoalsQuery, useMilestonesQuery } from '../../../hooks/useGoalsQuery'
 import { useGoalEventsQuery } from '../../../hooks/useGoalEventsQuery'
 import { RadialGauge } from '../../ui/RadialGauge'
+import { useTranslation } from '../../../i18n'
 
 export function GoalProgressWidget() {
+  const { t, formatNumber, formatPercent } = useTranslation()
   const navigate = useNavigate()
 
   const { data: goals = [], isLoading: loadingGoals } = useGoalsQuery('active')
@@ -20,15 +22,15 @@ export function GoalProgressWidget() {
   return (
     <div
       onClick={() => navigate('/goals')}
-      className="bg-surface border border-border rounded-2xl p-4.5 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
+      className="bg-surface border border-border rounded-[20px] p-4 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Target size={15} className="text-accent group-hover:scale-110 transition-transform" />
-          <span className="font-semibold text-text uppercase tracking-wider text-[11px]">Goal Progress</span>
+          <span className="font-semibold text-text uppercase tracking-wider text-xs">{t('daily.goals.progress')}</span>
         </div>
-        <span className="text-[10px] text-text-muted">{goals.length} active</span>
+        <span className="text-xs text-text-muted">{t('daily.goals.active_count', { count: goals.length })}</span>
       </div>
 
       {/* Content */}
@@ -40,8 +42,8 @@ export function GoalProgressWidget() {
         ) : topGoals.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full py-4 text-center text-text-muted">
             <Target size={24} className="text-text-muted/50 mb-2" />
-            <p className="text-xs italic">No active goals yet</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Tap to set your first goal</p>
+            <p className="text-xs italic">{t('daily.goals.none_yet')}</p>
+            <p className="text-xs opacity-75 mt-0.5">{t('daily.goals.set_first')}</p>
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -59,22 +61,22 @@ export function GoalProgressWidget() {
                     return sum
                   }, 0)
                 progressPct  = Math.min(Math.round((targetProgress / targetVal) * 100), 100)
-                progressText = `${targetProgress.toLocaleString()} / ${targetVal.toLocaleString()}`
+                progressText = `${formatNumber(targetProgress)} / ${formatNumber(targetVal)}`
               } else if (g.tracker_type === 'average') {
                 const avgLogs = events.filter(e => e.goal_id === g.id)
                 const avg     = avgLogs.length
                   ? Math.round((avgLogs.reduce((s, e) => s + e.value, 0) / avgLogs.length) * 10) / 10
                   : 0
                 progressPct  = Math.min(Math.round((avg / targetVal) * 100), 100)
-                progressText = `Avg: ${avg} / ${targetVal}`
+                progressText = t('daily.goals.average_progress', { average: formatNumber(avg, { maximumFractionDigits: 1 }), target: formatNumber(targetVal) })
               } else if (g.tracker_type === 'project') {
                 const ms          = milestones.filter(m => m.goal_id === g.id)
                 const completedMs = ms.filter(m => m.completed).length
                 progressPct  = ms.length > 0 ? Math.round((completedMs / ms.length) * 100) : 0
-                progressText = `${completedMs}/${ms.length} milestones`
+                progressText = t('daily.goals.milestones', { completed: formatNumber(completedMs), total: formatNumber(ms.length) })
               } else if (g.tracker_type === 'habit') {
                 progressPct  = Math.min(g.habit_streak * 10, 100)
-                progressText = `${g.habit_streak}d streak 🔥`
+                progressText = t('daily.goals.streak_fire', { count: g.habit_streak })
               }
 
               const variant = g.tracker_type === 'habit'
@@ -92,7 +94,7 @@ export function GoalProgressWidget() {
                     <p className="text-xs font-medium text-text truncate group-hover:text-accent transition-colors">
                       {g.name}
                     </p>
-                    <p className="text-[10px] text-text-muted truncate mt-0.5">
+                    <p className="text-xs text-text-muted truncate mt-0.5">
                       {progressText}
                     </p>
                   </div>
@@ -101,7 +103,7 @@ export function GoalProgressWidget() {
                     size={38}
                     strokeWidth={3.5}
                     variant={variant}
-                    label={`${progressPct}%`}
+                    label={formatPercent(progressPct / 100)}
                   />
                 </div>
               )

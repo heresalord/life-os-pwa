@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { AlertTriangle, X } from 'lucide-react'
 import { haptic } from '../lib/haptic'
 import clsx from 'clsx'
+import { useTranslation } from '../i18n'
 
 export interface ConfirmDialogProps {
   open: boolean
@@ -27,15 +28,17 @@ export function ConfirmDialog({
   message,
   confirmLabel,
   confirmText,
-  cancelLabel = 'Cancel',
+  cancelLabel,
   onConfirm,
   onCancel,
   secondaryAction,
   danger,
   variant,
 }: ConfirmDialogProps) {
+  const { t } = useTranslation()
   const isDanger = variant === 'danger' || !!danger
-  const resolvedConfirm = confirmLabel || confirmText || 'Confirm'
+  const resolvedConfirm = confirmLabel || confirmText || t('common.confirm')
+  const resolvedCancel = cancelLabel || t('common.cancel')
   const resolvedDesc = description || message || ''
 
   const handleOpenChange = (val: boolean) => {
@@ -74,7 +77,7 @@ export function ConfirmDialog({
                 {title}
               </Dialog.Title>
             </div>
-            <Dialog.Close className="text-text-muted hover:text-text transition-colors flex-shrink-0">
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text transition-colors flex-shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center -m-2">
               <X size={18} />
             </Dialog.Close>
           </div>
@@ -85,27 +88,27 @@ export function ConfirmDialog({
 
           <div className="flex flex-col gap-2">
             {secondaryAction && (
-              <button
+              <button aria-label={secondaryAction.label}
                 type="button"
                 onClick={secondaryAction.onClick}
-                className="w-full py-2.5 bg-accent/15 border border-accent/30 text-accent hover:bg-accent/25 font-semibold text-sm rounded-xl transition-colors"
+                className="w-full py-2.5 min-h-[44px] bg-accent/15 border border-accent/30 text-accent hover:bg-accent/25 font-semibold text-sm rounded-xl transition-colors"
               >
                 {secondaryAction.label}
               </button>
             )}
             <div className="flex gap-2">
               <Dialog.Close asChild>
-                <button
+                <button aria-label={resolvedCancel}
                   onClick={onCancel}
-                  className="flex-1 py-3 bg-surface-2 border border-border text-text-secondary hover:text-text font-medium text-sm rounded-xl transition-colors"
+                  className="flex-1 py-3 min-h-[44px] bg-surface-2 border border-border text-text-secondary hover:text-text font-medium text-sm rounded-xl transition-colors"
                 >
-                  {cancelLabel}
+                  {resolvedCancel}
                 </button>
               </Dialog.Close>
-              <button
+              <button aria-label={resolvedConfirm}
                 onClick={handleConfirm}
                 className={clsx(
-                  'flex-1 py-3 font-medium text-sm rounded-xl transition-colors',
+                  'flex-1 py-3 min-h-[44px] font-medium text-sm rounded-xl transition-colors',
                   isDanger
                     ? 'bg-danger text-bg hover:bg-danger/90'
                     : 'bg-accent text-bg hover:bg-accent-dim'

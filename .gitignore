@@ -28,3 +28,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Secrets / signing material — never commit (rotate anything previously tracked)
+*.jks
+*.keystore
+*.keystore.b64
+keystore.properties
+android/lifeos.jks
+.env.*
+!.env.example
+just in case.txt
+bun.lock

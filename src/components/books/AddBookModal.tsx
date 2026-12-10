@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useId, useState, useEffect, useRef } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Plus, X, Search, Loader, AlertCircle, Check } from 'lucide-react'
 import { useBookMutations } from '../../hooks/useBookMutations'
 import { useBooksQuery } from '../../hooks/useBooksQuery'
 import { SheetSelect } from '../SheetSelect'
+import { useTranslation, parseLocalizedNumber } from '../../i18n'
 
 type BookStatus = 'reading' | 'to-read' | 'finished' | 'abandoned'
 
@@ -84,6 +85,8 @@ export function AddBookModal({
   prefillAuthor?: string
   prefillCoverUrl?: string
 }) {
+  const { t } = useTranslation()
+  const uid = useId()
   const [openState, setOpenState] = useState(false)
   const isControlled = openProp !== undefined
   const open = isControlled ? openProp : openState
@@ -167,7 +170,7 @@ export function AddBookModal({
     addBook.mutate({
       title: titleTrimmed,
       author: author.trim() || undefined,
-      total_pages: pages ? parseInt(pages) : undefined,
+      total_pages: pages ? Math.round(parseLocalizedNumber(pages)) : undefined,
       status,
       cover_url: coverUrl,
       genre: genre.trim() || undefined,
@@ -193,8 +196,8 @@ export function AddBookModal({
     <Dialog.Root open={open} onOpenChange={setOpen}>
       {!isControlled && (
         <Dialog.Trigger asChild>
-          <button className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-xl text-text-secondary hover:text-text hover:border-text-muted transition-colors text-sm font-medium">
-            <Plus size={18} /> Add Book
+          <button aria-label={t('domains.books.addBook')} className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-xl text-text-secondary hover:text-text hover:border-text-muted transition-colors text-sm font-medium">
+            <Plus size={18} /> {t('domains.books.addBook')}
           </button>
         </Dialog.Trigger>
       )}
@@ -204,19 +207,19 @@ export function AddBookModal({
           style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
-            <Dialog.Title className="text-base font-medium text-text">Add to Library</Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text"><X size={18} /></Dialog.Close>
+            <Dialog.Title className="text-base font-medium text-text">{t('domains.books.addToLibrary')}</Dialog.Title>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></Dialog.Close>
           </div>
           <form onSubmit={handleSubmit} className="space-y-4">
 
             {/* Open Library search */}
             <div className="relative">
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Search Open Library</label>
+              <label htmlFor={`${uid}-search`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.searchOpenLibrary')}</label>
               <div className="relative">
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
-                <input value={searchQ} onChange={e => setSearchQ(e.target.value)}
-                  placeholder="Search by title or author…"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl pl-9 pr-4 py-2 text-sm text-text focus:border-accent focus:outline-none" />
+                <input id={`${uid}-search`} value={searchQ} onChange={e => setSearchQ(e.target.value)}
+                  placeholder={t('domains.books.searchPlaceholder')} aria-label={t('domains.books.searchOpenLibrary')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl pl-9 pr-4 py-2 text-sm text-text focus:border-accent" />
                 {searching && <Loader size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted animate-spin" />}
               </div>
 
@@ -232,7 +235,7 @@ export function AddBookModal({
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-text truncate">{s.title}</p>
                         <p className="text-xs text-text-muted truncate">{s.author}</p>
-                        {s.pages && <p className="text-[10px] text-text-muted">{s.pages} pages</p>}
+                        {s.pages && <p className="text-xs text-text-muted">{t('domains.books.pagesCount', { count: s.pages })}</p>}
                       </div>
                     </button>
                   ))}
@@ -244,8 +247,8 @@ export function AddBookModal({
               {/* Cover preview */}
               {coverUrl && (
                 <div className="relative flex-shrink-0">
-                  <img src={coverUrl} alt="cover" className="w-14 h-20 object-cover rounded-lg border border-border shadow-md" />
-                  <button type="button" onClick={() => setCoverUrl(undefined)}
+                  <img src={coverUrl} alt={t('domains.books.coverAlt', { title })} className="w-14 h-20 object-cover rounded-lg border border-border shadow-md" />
+                  <button type="button" aria-label={t('domains.books.removeCover')} onClick={() => setCoverUrl(undefined)}
                     className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-danger rounded-full flex items-center justify-center">
                     <X size={10} className="text-bg" />
                   </button>
@@ -254,45 +257,45 @@ export function AddBookModal({
 
               <div className="flex-1 space-y-3">
                 <div>
-                  <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">Title</label>
-                  <input required value={title} onChange={e => { setTitle(e.target.value); setDuplicateError(false) }} placeholder="Book title"
-                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none" />
+                  <label htmlFor={`${uid}-title`} className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('domains.books.title')}</label>
+                  <input id={`${uid}-title`} required value={title} onChange={e => { setTitle(e.target.value); setDuplicateError(false) }} placeholder={t('domains.books.titlePlaceholder')} aria-label={t('domains.books.title')}
+                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent" />
                   {duplicateError && (
                     <p className="flex items-center gap-2 text-xs text-danger mt-2">
-                      <AlertCircle size={12} /> This book is already in your library.
+                      <AlertCircle size={12} /> {t('domains.books.duplicate')}
                     </p>
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">Author</label>
-                  <input value={author} onChange={e => setAuthor(e.target.value)} placeholder="Optional"
-                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none" />
+                  <label htmlFor={`${uid}-author`} className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('domains.books.author')}</label>
+                  <input id={`${uid}-author`} value={author} onChange={e => setAuthor(e.target.value)} aria-label={t('domains.books.author')} placeholder={t('domains.books.optional')}
+                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent" />
                 </div>
               </div>
             </div>
 
             <div className="flex gap-3">
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Pages</label>
-                <input type="number" min="1" value={pages} onChange={e => setPages(e.target.value)} placeholder="Optional"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-2 text-text focus:border-accent focus:outline-none" />
+                <label htmlFor={`${uid}-pages`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.pages')}</label>
+                <input id={`${uid}-pages`} type="text" inputMode="numeric" aria-label={t('domains.books.pages')} value={pages} onChange={e => setPages(e.target.value)} placeholder={t('domains.books.optional')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-2 text-text focus:border-accent" />
               </div>
               <div className="flex-[2]">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Status</label>
-                <SheetSelect
-                  label="Status"
+                <label htmlFor={`${uid}-status`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.status')}</label>
+                <SheetSelect id={`${uid}-status`}
+                  label={t('domains.books.status')}
                   value={status}
                   onChange={(v) => setStatus(v as BookStatus)}
-                  options={[{ value: 'to-read', label: 'To Read' }, { value: 'reading', label: 'Reading' }]}
+                  options={[{ value: 'to-read', label: t('domains.books.statusToRead') }, { value: 'reading', label: t('domains.books.statusReading') }]}
                 />
               </div>
             </div>
 
             {/* Advanced Toggle */}
             <div className="pt-1">
-              <button type="button" onClick={() => setShowAdvanced(!showAdvanced)}
-                className="text-xs font-semibold text-accent hover:underline focus:outline-none">
-                {showAdvanced ? 'Hide Advanced Options' : 'Show Advanced Options (Genre, ISBN, shelves…)'}
+              <button type="button" aria-expanded={showAdvanced} onClick={() => setShowAdvanced(!showAdvanced)}
+                className="text-xs font-semibold text-accent hover:underline">
+                {t(showAdvanced ? 'domains.books.hideAdvanced' : 'domains.books.showAdvanced')}
               </button>
             </div>
 
@@ -300,23 +303,23 @@ export function AddBookModal({
               <div className="space-y-3 border-t border-border/60 pt-3 animate-in fade-in duration-200">
                 <div className="flex gap-3">
                   <div className="flex-1">
-                    <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">Genre</label>
-                    <input value={genre} onChange={e => setGenre(e.target.value)} placeholder="e.g. Fiction"
-                      className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none" />
+                    <label htmlFor={`${uid}-genre`} className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('domains.books.genre')}</label>
+                    <input id={`${uid}-genre`} value={genre} onChange={e => setGenre(e.target.value)} placeholder={t('domains.books.genrePlaceholder')} aria-label={t('domains.books.genre')}
+                      className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent" />
                   </div>
                   <div className="flex-1">
-                    <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Source</label>
-                    <SheetSelect
-                      label="Source"
+                    <label htmlFor={`${uid}-source`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.source')}</label>
+                    <SheetSelect id={`${uid}-source`}
+                      label={t('domains.books.source')}
                       value={source}
                       onChange={(v) => setSource(v as typeof source)}
-                      placeholder="Select source"
+                      placeholder={t('domains.books.selectSource')}
                       options={[
-                        { value: '', label: 'Select source' },
-                        { value: 'physical', label: 'Physical' },
-                        { value: 'ebook', label: 'E-Book' },
-                        { value: 'audiobook', label: 'Audiobook' },
-                        { value: 'library', label: 'Library' },
+                        { value: '', label: t('domains.books.selectSource') },
+                        { value: 'physical', label: t('domains.books.sourcePhysical') },
+                        { value: 'ebook', label: t('domains.books.sourceEbook') },
+                        { value: 'audiobook', label: t('domains.books.sourceAudiobook') },
+                        { value: 'library', label: t('domains.books.sourceLibrary') },
                       ]}
                     />
                   </div>
@@ -324,30 +327,30 @@ export function AddBookModal({
 
                 <div className="flex gap-3">
                   <div className="flex-1">
-                    <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">ISBN</label>
-                    <input value={isbn} onChange={e => setIsbn(e.target.value)} placeholder="Optional"
-                      className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none" />
+                    <label htmlFor={`${uid}-isbn`} className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('domains.books.isbn')}</label>
+                    <input id={`${uid}-isbn`} value={isbn} onChange={e => setIsbn(e.target.value)} aria-label={t('domains.books.isbn')} placeholder={t('domains.books.optional')}
+                      className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent" />
                   </div>
                   <div className="flex-1">
-                    <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">Language</label>
-                    <input value={language} onChange={e => setLanguage(e.target.value)} placeholder="e.g. English"
-                      className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none" />
+                    <label htmlFor={`${uid}-language`} className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('domains.books.language')}</label>
+                    <input id={`${uid}-language`} value={language} onChange={e => setLanguage(e.target.value)} placeholder={t('domains.books.languagePlaceholder')} aria-label={t('domains.books.language')}
+                      className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent" />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-text-muted mb-1 uppercase tracking-wider">Shelves / Collections</label>
-                  <input value={shelves} onChange={e => setShelves(e.target.value)} placeholder="e.g. Sci-Fi, Classics, Favorites"
-                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none" />
-                  <p className="text-[10px] text-text-muted mt-1">Separate shelf names with commas</p>
+                  <label htmlFor={`${uid}-shelves`} className="block text-xs text-text-muted mb-1 uppercase tracking-wider">{t('domains.books.shelvesCollections')}</label>
+                  <input id={`${uid}-shelves`} value={shelves} onChange={e => setShelves(e.target.value)} placeholder={t('domains.books.shelvesPlaceholder')} aria-label={t('domains.books.shelvesCollections')}
+                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent" />
+                  <p className="text-xs text-text-muted mt-1">{t('domains.books.shelvesHint')}</p>
                 </div>
               </div>
             )}
 
-            <button type="submit" disabled={!title.trim() || addBook.isPending || justAdded}
+            <button aria-label={justAdded ? t('domains.books.addedExcl') : addBook.isPending ? t('domains.books.saving') : t('domains.books.addBook')} type="submit" disabled={!title.trim() || addBook.isPending || justAdded}
               className={`w-full font-medium rounded-xl py-3 transition-all duration-300 flex items-center justify-center gap-2 disabled:opacity-50 ${justAdded ? 'bg-success text-bg' : 'bg-accent text-bg hover:bg-accent-dim'}`}>
               {justAdded && <Check size={16} />}
-              {justAdded ? 'Added!' : addBook.isPending ? 'Saving…' : 'Add Book'}
+              {justAdded ? t('domains.books.addedExcl') : addBook.isPending ? t('domains.books.saving') : t('domains.books.addBook')}
             </button>
           </form>
         </Dialog.Content>

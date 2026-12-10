@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useId } from 'react'
 import { useNavigate } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import { BookOpen, Search, X, SlidersHorizontal, Award, Star, Clock3, CheckCircle2, XCircle, BarChart3 } from 'lucide-react'
@@ -13,25 +13,31 @@ import { haptic } from '../../lib/haptic'
 import { useContextualAdd } from '../../hooks/useContextualAdd'
 import { SheetSelect } from '../../components/SheetSelect'
 import clsx from 'clsx'
+import { useTranslation, foldForSearch, compareLocalized, parseLocalizedNumber } from '../../i18n'
 
 type TabStatus = 'reading' | 'to-read' | 'finished' | 'abandoned' | 'stats'
 
-const TABS: { value: TabStatus; label: string; icon: typeof BookOpen }[] = [
-  { value: 'reading',   label: 'Reading',   icon: BookOpen     },
-  { value: 'to-read',   label: 'To Read',   icon: Clock3       },
-  { value: 'finished',  label: 'Finished',  icon: CheckCircle2 },
-  { value: 'abandoned', label: 'Abandoned', icon: XCircle      },
-  { value: 'stats',     label: 'Stats',     icon: BarChart3    },
+const TABS: { value: TabStatus; labelKey: string; icon: typeof BookOpen }[] = [
+  { value: 'reading',   labelKey: 'domains.books.statusReading',   icon: BookOpen     },
+  { value: 'to-read',   labelKey: 'domains.books.statusToRead',    icon: Clock3       },
+  { value: 'finished',  labelKey: 'domains.books.statusFinished',  icon: CheckCircle2 },
+  { value: 'abandoned', labelKey: 'domains.books.statusAbandoned', icon: XCircle      },
+  { value: 'stats',     labelKey: 'domains.books.statusStats',     icon: BarChart3    },
 ]
 
-const EMPTY_MESSAGES: Record<Exclude<TabStatus, 'stats'>, string> = {
-  'reading':   'No books in progress. Start one!',
-  'to-read':   'Your reading list is empty.',
-  'finished':  'No finished books yet.',
-  'abandoned': 'Nothing abandoned — nice.',
+const EMPTY_MESSAGE_KEYS: Record<Exclude<TabStatus, 'stats'>, string> = {
+  'reading':   'domains.books.emptyReading',
+  'to-read':   'domains.books.emptyToRead',
+  'finished':  'domains.books.emptyFinished',
+  'abandoned': 'domains.books.emptyAbandoned',
 }
 
 export function BooksPage() {
+  const { t, locale, formatNumber, formatPercent } = useTranslation()
+  const uid = useId()
+  const targetBooksId = `${uid}-target-books`
+  const targetPagesId = `${uid}-target-pages`
+  const shelfLabel = (name: string) => t(`domains.books.shelves.${name}`, name)
   const [tab, setTab] = useState<TabStatus>('reading')
   const navigate = useNavigate()
   const { data: allBooks = [], isLoading } = useBooksQuery()
@@ -109,9 +115,9 @@ export function BooksPage() {
     let result = allBooks.filter(b => b.status === tab)
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
+      const q = foldForSearch(searchQuery)
       result = result.filter(b =>
-        b.title.toLowerCase().includes(q) || (b.author && b.author.toLowerCase().includes(q))
+        foldForSearch(b.title).includes(q) || (b.author && foldForSearch(b.author).includes(q))
       )
     }
     if (filterGenre  !== 'all') result = result.filter(b => b.genre?.trim() === filterGenre)
@@ -120,13 +126,13 @@ export function BooksPage() {
     if (filterYear   !== 'all' && tab === 'finished') result = result.filter(b => b.finished_at?.startsWith(filterYear))
 
     result.sort((a, b) => {
-      if (sortBy === 'title')  return a.title.localeCompare(b.title)
+      if (sortBy === 'title')  return compareLocalized(locale, a.title, b.title)
       if (sortBy === 'rating') return (b.rating ?? 0) - (a.rating ?? 0)
       if (sortBy === 'pages')  return (b.total_pages ?? 0) - (a.total_pages ?? 0)
       return (b.added_at || '').localeCompare(a.added_at || '')
     })
     return result
-  }, [allBooks, tab, searchQuery, filterGenre, filterSource, filterShelf, filterYear, sortBy])
+  }, [allBooks, tab, searchQuery, filterGenre, filterSource, filterShelf, filterYear, sortBy, locale])
 
   // ── Stats (page-based, no sessions) ───────────────────────────────────
   const stats = useMemo(() => {
@@ -199,11 +205,11 @@ export function BooksPage() {
 
   const handleSaveGoal = (e: React.FormEvent) => {
     e.preventDefault()
-    const b = parseInt(goalBooks)
+    const b = Math.round(parseLocalizedNumber(goalBooks))
     if (isNaN(b) || b <= 0) return
     haptic('medium')
     saveGoal.mutate(
-      { year: currentYear, target_books: b, target_pages: goalPages ? parseInt(goalPages) : null },
+      { year: currentYear, target_books: b, target_pages: goalPages ? Math.round(parseLocalizedNumber(goalPages)) : null },
       { onSuccess: () => setShowGoalModal(false) }
     )
   }
@@ -220,10 +226,10 @@ export function BooksPage() {
       <header className="flex items-center justify-between border-b border-border/40 pb-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-text">
-            Library
+            {t('domains.books.library')}
           </h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            {allBooks.length} book{allBooks.length !== 1 ? 's' : ''} total
+            {t('domains.books.totalBooks', { count: allBooks.length })}
           </p>
         </div>
 
@@ -243,12 +249,12 @@ export function BooksPage() {
                   className="transition-all duration-500 ease-out"
                 />
               </svg>
-              <span className="absolute text-[9px] font-bold text-text-secondary">{pct}%</span>
+              <span className="absolute text-xs font-bold text-text-secondary">{formatPercent(pct / 100)}</span>
             </div>
             <div className="text-left">
-              <p className="text-[9px] text-text-muted uppercase tracking-wider font-semibold">Reading Goal</p>
+              <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">{t('domains.books.readingGoal')}</p>
               <p className="text-xs font-semibold text-text">
-                {completedThisYear} / {targetBooks} <span className="text-text-secondary text-[10px] font-normal">books</span>
+                {t('domains.books.goalBooks', { done: completedThisYear, target: targetBooks })}
               </p>
             </div>
           </button>
@@ -257,14 +263,14 @@ export function BooksPage() {
             onClick={() => { haptic('light'); setShowGoalModal(true) }}
             className="text-xs font-medium text-accent border border-accent/25 bg-accent/5 hover:bg-accent/10 hover:border-accent/40 transition-colors px-3 py-2 rounded-xl flex items-center gap-2"
           >
-            <Award size={14} /> Set Reading Goal
+            <Award size={14} /> {t('domains.books.setReadingGoal')}
           </button>
         )}
         </div>
       </header>
 
       {/* ── Tab switcher — icon + label on wide screens, icon-only on narrow (matches Finance's tab bar pattern) so all 5 fit without needing to scroll ── */}
-      <div className="grid grid-cols-5 gap-1 p-1 bg-surface-2 border border-border rounded-2xl">
+      <div role="tablist" aria-label={t('domains.books.library')} className="grid grid-cols-5 gap-1 p-1 bg-surface-2 border border-border rounded-2xl">
         {TABS.map(tb => {
           const Icon = tb.icon
           const isActive = tab === tb.value
@@ -272,6 +278,9 @@ export function BooksPage() {
           return (
             <button
               key={tb.value}
+              role="tab"
+              aria-selected={isActive}
+              aria-label={t(tb.labelKey)}
               onClick={() => { haptic('light'); setTab(tb.value) }}
               className={clsx(
                 'flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 py-2 px-1 rounded-xl transition-all duration-200 font-medium w-full',
@@ -279,8 +288,8 @@ export function BooksPage() {
               )}
             >
               <Icon size={15} strokeWidth={isActive ? 2.5 : 1.75} />
-              <span className="text-[9px] sm:text-xs font-semibold whitespace-nowrap">
-                {tb.label}
+              <span className="text-xs sm:text-xs font-semibold break-words text-center">
+                {t(tb.labelKey)}
                 {tb.value !== 'stats' && count > 0 && (
                   <span className="ml-1 opacity-60 hidden sm:inline">{count}</span>
                 )}
@@ -303,33 +312,34 @@ export function BooksPage() {
                 <input
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Search library…"
-                  className="w-full bg-surface-2 border border-border rounded-xl pl-8 pr-4 py-2 text-xs text-text focus:outline-none focus:border-accent"
+                  placeholder={t('domains.books.searchLibrary')} aria-label={t('domains.books.searchLibrary')}
+                  className="w-full bg-surface-2 border border-border rounded-xl pl-8 pr-4 py-2 text-xs text-text focus:border-accent"
                 />
                 {searchQuery && (
-                  <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text">
+                  <button aria-label={t('domains.books.clearSearch')} onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center">
                     <X size={13} />
                   </button>
                 )}
               </div>
               <button
+                aria-expanded={showFilters}
                 onClick={() => setShowFilters(!showFilters)}
                 className={clsx(
                   'flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border transition-colors',
                   showFilters ? 'border-accent bg-accent/10 text-accent' : 'border-border bg-surface-2 text-text-secondary hover:text-text'
                 )}
               >
-                <SlidersHorizontal size={13} /> Filters
+                <SlidersHorizontal size={13} /> {t('domains.books.filters')}
               </button>
               <SheetSelect
-                label="Sort by"
+                label={t('domains.books.sortBy')}
                 value={sortBy}
                 onChange={(v) => setSortBy(v as typeof sortBy)}
                 options={[
-                  { value: 'added', label: '🕒 Added' },
-                  { value: 'rating', label: '⭐️ Rating' },
-                  { value: 'pages', label: '📖 Pages' },
-                  { value: 'title', label: '🔤 Title' },
+                  { value: 'added', label: t('domains.books.sortAdded') },
+                  { value: 'rating', label: t('domains.books.sortRating') },
+                  { value: 'pages', label: t('domains.books.sortPages') },
+                  { value: 'title', label: t('domains.books.sortTitle') },
                 ]}
                 className="!w-auto text-xs font-semibold"
               />
@@ -338,58 +348,58 @@ export function BooksPage() {
             {showFilters && (
               <div className="flex flex-wrap gap-2 text-xs pt-1 border-t border-border/40 mt-2 animate-in fade-in duration-200">
                 <div className="flex flex-col gap-1">
-                  <label className="text-[9px] uppercase tracking-wider text-text-muted font-bold pl-1">Genre</label>
+                  <span className="text-xs uppercase tracking-wider text-text-muted font-bold pl-1">{t('domains.books.genre')}</span>
                   <SheetSelect
-                    label="Genre"
+                    label={t('domains.books.genre')}
                     value={filterGenre}
                     onChange={setFilterGenre}
-                    options={[{ value: 'all', label: 'All Genres' }, ...genres.map(g => ({ value: g, label: g }))]}
+                    options={[{ value: 'all', label: t('domains.books.allGenres') }, ...genres.map(g => ({ value: g, label: g }))]}
                     className="!w-auto !py-1 !px-2 text-text-secondary"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[9px] uppercase tracking-wider text-text-muted font-bold pl-1">Source</label>
+                  <span className="text-xs uppercase tracking-wider text-text-muted font-bold pl-1">{t('domains.books.source')}</span>
                   <SheetSelect
-                    label="Source"
+                    label={t('domains.books.source')}
                     value={filterSource}
                     onChange={setFilterSource}
                     options={[
-                      { value: 'all', label: 'All Sources' },
-                      { value: 'physical', label: 'Physical' },
-                      { value: 'ebook', label: 'E-Book' },
-                      { value: 'audiobook', label: 'Audiobook' },
-                      { value: 'library', label: 'Library' },
+                      { value: 'all', label: t('domains.books.allSources') },
+                      { value: 'physical', label: t('domains.books.sourcePhysical') },
+                      { value: 'ebook', label: t('domains.books.sourceEbook') },
+                      { value: 'audiobook', label: t('domains.books.sourceAudiobook') },
+                      { value: 'library', label: t('domains.books.sourceLibrary') },
                     ]}
                     className="!w-auto !py-1 !px-2 text-text-secondary"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[9px] uppercase tracking-wider text-text-muted font-bold pl-1">Shelf</label>
+                  <span className="text-xs uppercase tracking-wider text-text-muted font-bold pl-1">{t('domains.books.shelf')}</span>
                   <SheetSelect
-                    label="Shelf"
+                    label={t('domains.books.shelf')}
                     value={filterShelf}
                     onChange={setFilterShelf}
-                    options={[{ value: 'all', label: 'All Shelves' }, ...shelves.map(s => ({ value: s, label: s }))]}
+                    options={[{ value: 'all', label: t('domains.books.allShelves') }, ...shelves.map(s => ({ value: s, label: shelfLabel(s) }))]}
                     className="!w-auto !py-1 !px-2 text-text-secondary"
                   />
                 </div>
                 {tab === 'finished' && yearsFinished.length > 0 && (
                   <div className="flex flex-col gap-1">
-                    <label className="text-[9px] uppercase tracking-wider text-text-muted font-bold pl-1">Year</label>
+                    <span className="text-xs uppercase tracking-wider text-text-muted font-bold pl-1">{t('domains.books.year')}</span>
                     <SheetSelect
-                      label="Year"
+                      label={t('domains.books.year')}
                       value={filterYear}
                       onChange={setFilterYear}
-                      options={[{ value: 'all', label: 'All Years' }, ...yearsFinished.map(y => ({ value: y, label: y }))]}
+                      options={[{ value: 'all', label: t('domains.books.allYears') }, ...yearsFinished.map(y => ({ value: y, label: y }))]}
                       className="!w-auto !py-1 !px-2 text-text-secondary"
                     />
                   </div>
                 )}
                 <button
                   onClick={() => { setFilterGenre('all'); setFilterSource('all'); setFilterShelf('all'); setFilterYear('all'); setSearchQuery('') }}
-                  className="self-end px-3 py-2 text-text-muted hover:text-text font-medium underline text-[11px]"
+                  className="self-end px-3 py-2 text-text-muted hover:text-text font-medium underline text-xs"
                 >
-                  Reset All
+                  {t('domains.books.resetAll')}
                 </button>
               </div>
             )}
@@ -401,8 +411,8 @@ export function BooksPage() {
             ) : processedBooks.length === 0 ? (
               <EmptyState
                 icon={<BookOpen size={40} />}
-                title="No books matched"
-                message={EMPTY_MESSAGES[tab as Exclude<TabStatus, 'stats'>]}
+                title={t('domains.books.noBooksMatched')}
+                message={t(EMPTY_MESSAGE_KEYS[tab as Exclude<TabStatus, 'stats'>])}
               />
             ) : (
               <div>
@@ -419,7 +429,7 @@ export function BooksPage() {
                   <>
                     {tab === 'reading' && (
                       <h3 className="text-xs font-bold text-text-muted uppercase tracking-wider mb-3 pl-1 mt-4">
-                        Other Books In Progress
+                        {t('domains.books.otherInProgress')}
                       </h3>
                     )}
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
@@ -450,28 +460,28 @@ export function BooksPage() {
             {/* Hero Progress Ring Card */}
             <div className="md:col-span-2 bg-surface border border-border rounded-3xl p-6 shadow-[var(--shadow-card)] flex flex-col sm:flex-row items-center justify-between gap-6">
               <div className="flex-1 space-y-3">
-                <span className="text-[10px] bg-success/10 text-success border border-success/20 px-3 py-0.5 rounded-full font-bold uppercase tracking-wider">
-                  Annual Reading Goal
+                <span className="text-xs bg-success/10 text-success border border-success/20 px-3 py-0.5 rounded-full font-bold uppercase tracking-wider">
+                  {t('domains.books.annualGoal')}
                 </span>
                 <h3 className="text-xl font-display font-bold text-text">
-                  {currentYear} Reading Journey
+                  {t('domains.books.readingJourney', { year: currentYear })}
                 </h3>
                 <p className="text-sm text-text-secondary">
-                  You have completed <strong className="text-text font-bold">{completedThisYear}</strong> out of <strong className="text-text font-bold">{targetBooks || 1}</strong> books set for this year's goal.
+                  {t('domains.books.goalProgress', { done: completedThisYear, target: targetBooks || 1 })}
                 </p>
                 {targetBooks > 0 ? (
                   <button
                     onClick={() => { haptic('light'); setShowGoalModal(true) }}
                     className="text-xs font-semibold text-accent hover:underline flex items-center gap-1"
                   >
-                    Adjust reading goal
+                    {t('domains.books.adjustGoal')}
                   </button>
                 ) : (
                   <button
                     onClick={() => { haptic('light'); setShowGoalModal(true) }}
                     className="text-xs font-semibold text-accent hover:underline flex items-center gap-1"
                   >
-                    Set a reading goal
+                    {t('domains.books.setGoal')}
                   </button>
                 )}
               </div>
@@ -489,8 +499,8 @@ export function BooksPage() {
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-display font-extrabold text-text">{pct}%</span>
-                  <span className="text-[9px] text-text-muted uppercase tracking-wider font-semibold">Done</span>
+                  <span className="text-2xl font-display font-extrabold text-text">{formatPercent(pct / 100)}</span>
+                  <span className="text-xs text-text-muted uppercase tracking-wider font-semibold">{t('domains.books.done')}</span>
                 </div>
               </div>
             </div>
@@ -498,22 +508,22 @@ export function BooksPage() {
             {/* Quick stats panel beside ring */}
             <div className="bg-surface border border-border rounded-3xl p-6 shadow-[var(--shadow-card)] flex flex-col justify-between gap-4">
               <div>
-                <p className="text-[10px] text-text-muted uppercase tracking-wider font-bold">Total Pages Read</p>
+                <p className="text-xs text-text-muted uppercase tracking-wider font-bold">{t('domains.books.totalPagesRead')}</p>
                 <p className="text-4xl font-display text-accent font-bold mt-2">
-                  {stats.totalPagesFinished.toLocaleString()}
+                  {formatNumber(stats.totalPagesFinished)}
                 </p>
-                <p className="text-[10px] text-text-secondary mt-1">across finished books</p>
+                <p className="text-xs text-text-secondary mt-1">{t('domains.books.acrossFinished')}</p>
               </div>
               <div className="border-t border-border/40 pt-4 flex items-center justify-between">
                 <div>
-                  <p className="text-[9px] text-text-muted uppercase tracking-wider font-semibold">Library Size</p>
+                  <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">{t('domains.books.librarySize')}</p>
                   <p className="text-lg font-display text-text font-bold">{allBooks.length}</p>
                 </div>
                 <div>
-                  <p className="text-[9px] text-text-muted uppercase tracking-wider font-semibold">Avg Rating</p>
+                  <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">{t('domains.books.avgRating')}</p>
                   {stats.avgRating ? (
                     <div className="flex items-center gap-1">
-                      <span className="text-lg font-display text-warning font-bold">{stats.avgRating.toFixed(1)}</span>
+                      <span className="text-lg font-display text-warning font-bold">{formatNumber(stats.avgRating, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>
                       <Star size={12} className="fill-warning text-warning" />
                     </div>
                   ) : (
@@ -530,14 +540,14 @@ export function BooksPage() {
           <div className="bg-surface border border-border rounded-2xl p-5 shadow-[var(--shadow-card)]">
             <div className="grid grid-cols-4 divide-x divide-border/60">
               {([
-                { label: 'Reading',   count: stats.byStatus.reading },
-                { label: 'To Read',   count: stats.byStatus['to-read'] },
-                { label: 'Finished',  count: stats.byStatus.finished },
-                { label: 'Abandoned', count: stats.byStatus.abandoned },
-              ] as const).map(({ label, count }) => (
-                <div key={label} className="text-center px-1">
-                  <p className="text-2xl font-display font-bold text-text">{count}</p>
-                  <p className="text-[10px] text-text-muted uppercase tracking-wider font-semibold mt-1">{label}</p>
+                { labelKey: 'domains.books.statusReading',   count: stats.byStatus.reading },
+                { labelKey: 'domains.books.statusToRead',    count: stats.byStatus['to-read'] },
+                { labelKey: 'domains.books.statusFinished',  count: stats.byStatus.finished },
+                { labelKey: 'domains.books.statusAbandoned', count: stats.byStatus.abandoned },
+              ] as const).map(({ labelKey, count }) => (
+                <div key={labelKey} className="text-center px-1">
+                  <p className="text-2xl font-display font-bold text-text">{formatNumber(count)}</p>
+                  <p className="text-xs text-text-muted uppercase tracking-wider font-semibold mt-1 break-words">{t(labelKey)}</p>
                 </div>
               ))}
             </div>
@@ -549,29 +559,29 @@ export function BooksPage() {
             <div className="bg-surface border border-border rounded-2xl p-5 shadow-[var(--shadow-card)] divide-y divide-border/50">
               {stats.avgPagesPerDay !== null && (
                 <div className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0">
-                  <span className="text-xs text-text-secondary">Reading speed</span>
-                  <span className="text-sm font-semibold text-text">{stats.avgPagesPerDay} pages/day</span>
+                  <span className="text-xs text-text-secondary">{t('domains.books.readingSpeed')}</span>
+                  <span className="text-sm font-semibold text-text">{t('domains.books.pagesPerDay', { count: stats.avgPagesPerDay })}</span>
                 </div>
               )}
               {stats.avgDaysPerBook !== null && (
                 <div className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0">
-                  <span className="text-xs text-text-secondary">Avg. finish time</span>
-                  <span className="text-sm font-semibold text-text">{stats.avgDaysPerBook} days/book</span>
+                  <span className="text-xs text-text-secondary">{t('domains.books.avgFinishTime')}</span>
+                  <span className="text-sm font-semibold text-text">{t('domains.books.daysPerBook', { count: stats.avgDaysPerBook })}</span>
                 </div>
               )}
               {stats.longestBook && (
                 <div className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0 gap-3">
-                  <span className="text-xs text-text-secondary flex-shrink-0">Longest read</span>
+                  <span className="text-xs text-text-secondary flex-shrink-0">{t('domains.books.longestRead')}</span>
                   <span className="text-sm font-semibold text-text truncate text-right" title={stats.longestBook.title}>
-                    {stats.longestBook.title} <span className="text-text-muted font-normal">· {stats.longestBook.total_pages.toLocaleString()}p</span>
+                    {stats.longestBook.title} <span className="text-text-muted font-normal">· {t('domains.books.pagesShort', { count: stats.longestBook.total_pages })}</span>
                   </span>
                 </div>
               )}
               {stats.fastestBook && (
                 <div className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0 gap-3">
-                  <span className="text-xs text-text-secondary flex-shrink-0">Fastest finish</span>
+                  <span className="text-xs text-text-secondary flex-shrink-0">{t('domains.books.fastestFinish')}</span>
                   <span className="text-sm font-semibold text-text truncate text-right" title={stats.fastestBook.title}>
-                    {stats.fastestBook.title} <span className="text-text-muted font-normal">· {stats.fastestBook.days}d</span>
+                    {stats.fastestBook.title} <span className="text-text-muted font-normal">· {t('domains.books.daysShort', { count: stats.fastestBook.days })}</span>
                   </span>
                 </div>
               )}
@@ -582,21 +592,21 @@ export function BooksPage() {
           {stats.currentlyReading.length > 0 && (
             <div className="bg-surface border border-border p-5 rounded-3xl shadow-[var(--shadow-card)]">
               <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted mb-4">
-                In Progress
+                {t('domains.books.inProgress')}
               </h3>
               <div className="space-y-4">
                 {stats.currentlyReading.map(b => (
                   <div key={b.id}>
                     <div className="flex justify-between items-baseline mb-2">
                       <p className="text-xs font-semibold text-text truncate max-w-[70%]">{b.title}</p>
-                      <span className="text-[11px] font-bold text-text-secondary">{b.pct}%</span>
+                      <span className="text-xs font-bold text-text-secondary">{formatPercent(b.pct / 100)}</span>
                     </div>
                     <div className="h-2 bg-surface-2 rounded-full overflow-hidden border border-border">
-                      <div className="h-full bg-info/60 rounded-full transition-all duration-500" style={{ width: `${b.pct}%` }} />
+                      <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={b.pct} aria-label={b.title} className="h-full bg-info/60 rounded-full transition-all duration-500" style={{ width: `${b.pct}%` }} />
                     </div>
                     {b.total_pages ? (
-                      <p className="text-[10px] text-text-muted mt-1">
-                        Page {b.current_page || 0} of {b.total_pages}
+                      <p className="text-xs text-text-muted mt-1">
+                        {t('domains.books.pageOf', { current: formatNumber(b.current_page || 0), total: formatNumber(b.total_pages) })}
                       </p>
                     ) : null}
                   </div>
@@ -618,7 +628,7 @@ export function BooksPage() {
             return (
               <div className="space-y-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-text-muted pl-1">
-                  Completed Bookshelf
+                  {t('domains.books.completedBookshelf')}
                 </h3>
                 <div className="space-y-8 bg-surface-2/45 p-6 rounded-3xl border border-border/80">
                   {shelfChunks.map((shelf, shelfIdx) => (
@@ -626,17 +636,19 @@ export function BooksPage() {
                       <div className="grid grid-cols-4 gap-4 justify-items-center relative z-10 px-2">
                         {shelf.map(book => (
                           <div key={book.id} className="w-full max-w-[80px] sm:max-w-[100px] flex flex-col items-center">
-                            <div
+                            <button
+                              type="button"
+                              aria-label={t('domains.books.openBook', { title: book.title })}
                               onClick={() => navigate(`/books/${book.id}`)}
                               className="w-full aspect-[3/4] rounded-md shadow-md border border-border/60 overflow-hidden hover:-translate-y-1 hover:shadow-lg transition-all duration-300 bg-surface cursor-pointer"
                             >
                               {book.cover_url ? (
                                 <img src={book.cover_url} alt={book.title} className="w-full h-full object-cover" />
                               ) : (
-                                <div className="w-full h-full flex items-center justify-center text-2xl font-bold bg-surface-2 opacity-50">📘</div>
+                                <span className="w-full h-full flex items-center justify-center text-2xl font-bold bg-surface-2 opacity-50">📘</span>
                               )}
-                            </div>
-                            <span className="text-[10px] text-text-secondary mt-2 font-medium truncate w-full text-center">
+                            </button>
+                            <span className="text-xs text-text-secondary mt-2 font-medium truncate w-full text-center">
                               {book.title}
                             </span>
                           </div>
@@ -666,29 +678,29 @@ export function BooksPage() {
           >
             <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <Dialog.Title className="text-base font-medium text-text">Set Reading Goal ({currentYear})</Dialog.Title>
-              <Dialog.Close className="text-text-muted hover:text-text"><X size={18} /></Dialog.Close>
+              <Dialog.Title className="text-base font-medium text-text">{t('domains.books.setGoalYear', { year: currentYear })}</Dialog.Title>
+              <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></Dialog.Close>
             </div>
             <form onSubmit={handleSaveGoal} className="space-y-4">
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Target Books</label>
-                <input required type="number" min="1"
+                <label htmlFor={targetBooksId} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.targetBooks')}</label>
+                <input id={targetBooksId} required type="text" inputMode="numeric"
                   value={goalBooks} onChange={e => setGoalBooks(e.target.value)}
-                  placeholder="e.g. 24"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none"
+                  placeholder={t('domains.books.targetBooksPlaceholder')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Target Pages (Optional)</label>
-                <input type="number" min="1"
+                <label htmlFor={targetPagesId} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.targetPagesOptional')}</label>
+                <input id={targetPagesId} type="text" inputMode="numeric"
                   value={goalPages} onChange={e => setGoalPages(e.target.value)}
-                  placeholder="e.g. 5000"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none"
+                  placeholder={t('domains.books.targetPagesPlaceholder')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent"
                 />
               </div>
-              <button type="submit" disabled={saveGoal.isPending}
+              <button aria-label={saveGoal.isPending ? t('domains.books.saving') : t('domains.books.saveGoal')} type="submit" disabled={saveGoal.isPending}
                 className="w-full py-3 bg-accent text-bg font-medium rounded-xl hover:bg-accent-dim transition-colors disabled:opacity-50">
-                {saveGoal.isPending ? 'Saving…' : 'Save Goal'}
+                {saveGoal.isPending ? t('domains.books.saving') : t('domains.books.saveGoal')}
               </button>
             </form>
           </Dialog.Content>

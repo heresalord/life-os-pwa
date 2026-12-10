@@ -1,284 +1,274 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4"
+import {
+  isAuthorizedRequest,
+  normalizeLocale,
+  reminderCopy,
+  type ReminderKind,
+} from "./security.ts"
+
+// Internal-only scheduled job (hourly via pg_cron -> dispatch_edge_function).
+// Fails closed without the internal secret or service-role bearer.
+// Logs contain counts only — never user ids, names, or tokens.
+
+function json(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
+async function mapPool<T>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let index = 0
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (index < items.length) {
+        const item = items[index++]
+        await fn(item)
+      }
+    },
+  )
+  await Promise.all(workers)
+}
 
 serve(async (req) => {
-  // Handle CORS
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', {
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'authorization, content-type',
-      },
-    })
+  if (req.method !== "POST") {
+    return json({ error: "Method not allowed" }, 405)
   }
 
-  // Require service-role key (only scheduled cron / backend may invoke)
-  const authHeader = req.headers.get('Authorization')?.trim()
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ?? ''
-  if (!serviceKey || authHeader !== `Bearer ${serviceKey}`) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-      headers: { 'Content-Type': 'application/json' },
-      status: 401,
+  const internalSecret = Deno.env.get("INTERNAL_EDGE_SECRET")?.trim() ?? ""
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim() ?? ""
+  if (!isAuthorizedRequest((name) => req.headers.get(name), internalSecret, serviceKey)) {
+    return json({ error: "Unauthorized" }, 401)
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")?.trim() ?? ""
+  if (!supabaseUrl || !serviceKey) {
+    return json({ error: "Notification service not configured" }, 500)
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const supabaseClient = createClient(supabaseUrl, serviceKey) as any
+  const dedupeCutoff = new Date(Date.now() - 55 * 60 * 1000).toISOString()
+  const stats = { processed: 0, dispatched: 0, skipped_duplicate: 0, errors: 0 }
+
+  async function dispatch(
+    userId: string,
+    type: string,
+    kind: ReminderKind,
+    locale: "en" | "fr",
+    actionUrl: string,
+    vars: { count?: number; habits?: string } = {},
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    const { data: recent } = await supabaseClient
+      .from("notifications")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("type", type)
+      .gte("created_at", dedupeCutoff)
+      .limit(1)
+    if (recent && recent.length > 0) {
+      stats.skipped_duplicate++
+      return
+    }
+    const copy = reminderCopy(kind, locale, vars)
+    const { error } = await supabaseClient.rpc("notify", {
+      p_user_id: userId,
+      p_type: type,
+      p_payload: { title: copy.title, body: copy.body, action_url: actionUrl, ...extra },
     })
+    if (error) {
+      stats.errors++
+    } else {
+      stats.dispatched++
+    }
   }
 
   try {
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      serviceKey
-    )
-
-    const dedupeCutoff = new Date(Date.now() - 55 * 60 * 1000).toISOString()
-
-    /**
-     * Dispatches a notification via the notify() DB function.
-     * Deduplicates within the same hour window so repeated invocations
-     * cannot send duplicate reminders.
-     */
-    async function dispatchNotification(
-      userId: string,
-      type: string,
-      title: string,
-      body: string,
-      actionUrl: string,
-      extra: Record<string, unknown> = {}
-    ) {
-      const { data: recent } = await supabaseClient
-        .from('notifications')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('type', type)
-        .gte('created_at', dedupeCutoff)
-        .limit(1)
-
-      if (recent && recent.length > 0) {
-        console.log(`[notify] Skipping duplicate "${type}" for user ${userId} within 55m window`)
-        return
-      }
-
-      const { error } = await supabaseClient.rpc('notify', {
-        p_user_id: userId,
-        p_type: type,
-        p_payload: { title, body, action_url: actionUrl, ...extra }
-      })
-      if (error) {
-        console.error(`[notify] Error dispatching "${type}" for user ${userId}:`, error)
-      } else {
-        console.log(`[notify] Dispatched "${type}" for user ${userId}`)
-      }
+    // Paginated fetch of opted-in settings, then profiles for timezones.
+    // (The previous embedded join keyed user_settings by its own id rather
+    // than user_id, so it matched almost nobody.)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const settingsRows: any[] = []
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await supabaseClient
+        .from("user_settings")
+        .select(
+          "user_id, locale, notification_preferences, morning_reminder_time, night_reminder_time",
+        )
+        .eq("notifications_enabled", true)
+        .order("user_id")
+        .range(from, from + 499)
+      if (error) throw new Error("settings query failed")
+      settingsRows.push(...(data ?? []))
+      if (!data || data.length < 500) break
     }
 
-    // Fetch all user profiles with their associated settings where notifications are enabled
-    const { data: profiles, error: profilesError } = await supabaseClient
-      .from('user_profiles')
-      .select(`
-        id,
-        timezone,
-        display_name,
-        user_settings:id (
-          notifications_enabled,
-          notification_preferences,
-          morning_reminder_time,
-          night_reminder_time
-        )
-      `)
-
-    if (profilesError) throw profilesError
-
-    const activeProfiles = (profiles || []).filter(p => {
-      // Handle the 1-to-1 array wrapper returned by Supabase select
-      const settings = Array.isArray(p.user_settings) ? p.user_settings[0] : p.user_settings
-      return settings?.notifications_enabled === true
-    })
-
-    console.log(`Processing notifications for ${activeProfiles.length} active users`)
+    const timezoneByUser = new Map<string, string>()
+    const userIds = settingsRows.map((row) => row.user_id)
+    for (let i = 0; i < userIds.length; i += 200) {
+      const { data } = await supabaseClient
+        .from("user_profiles")
+        .select("id, timezone")
+        .in("id", userIds.slice(i, i + 200))
+      for (const row of data ?? []) {
+        timezoneByUser.set(row.id, row.timezone || "UTC")
+      }
+    }
 
     const nowUtc = new Date()
 
-    for (const profile of activeProfiles) {
-      const settings = Array.isArray(profile.user_settings) ? profile.user_settings[0] : profile.user_settings
-      const timezone = profile.timezone || 'UTC'
-      
-      // Calculate local time for user timezone
+    await mapPool(settingsRows, 5, async (settings) => {
+      stats.processed++
+      const userId: string = settings.user_id
+      const locale = normalizeLocale(settings.locale)
+      const timezone = timezoneByUser.get(userId) || "UTC"
+
       let formatter: Intl.DateTimeFormat
       try {
-        formatter = new Intl.DateTimeFormat('en-US', {
+        formatter = new Intl.DateTimeFormat("en-US", {
           timeZone: timezone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: 'numeric',
-          minute: 'numeric',
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "numeric",
           hour12: false,
-          weekday: 'long'
+          weekday: "long",
         })
-      } catch (e) {
-        console.warn(`Invalid timezone "${timezone}" for user ${profile.id}. Defaulting to UTC.`)
-        formatter = new Intl.DateTimeFormat('en-US', {
-          timeZone: 'UTC',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: 'numeric',
-          minute: 'numeric',
+      } catch {
+        formatter = new Intl.DateTimeFormat("en-US", {
+          timeZone: "UTC",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "numeric",
           hour12: false,
-          weekday: 'long'
+          weekday: "long",
         })
       }
-
       const parts = formatter.formatToParts(nowUtc)
-      const year = parts.find(p => p.type === 'year')?.value
-      const month = parts.find(p => p.type === 'month')?.value
-      const day = parts.find(p => p.type === 'day')?.value
-      const hour = parseInt(parts.find(p => p.type === 'hour')?.value ?? '0', 10)
-      const weekday = parts.find(p => p.type === 'weekday')?.value // 'Sunday', 'Monday', etc.
+      const part = (type: string) => parts.find((p) => p.type === type)?.value
+      const localDate = `${part("year")}-${part("month")}-${part("day")}`
+      const hour = parseInt(part("hour") ?? "0", 10) % 24
+      const weekday = part("weekday")
 
-      const localDateStr = `${year}-${month}-${day}` // YYYY-MM-DD
-      
-      // Retrieve reminder preferences
-      const prefs = settings.notification_preferences || {}
-      
-      // Parse custom morning/evening reminder hours
-      const morningHour = parseInt(settings.morning_reminder_time?.split(':')[0] || '8', 10)
-      const eveningHour = parseInt(settings.night_reminder_time?.split(':')[0] || '21', 10)
+      const prefs = settings.notification_preferences ?? {}
+      const morningHour = parseInt(
+        String(settings.morning_reminder_time ?? "8").split(":")[0],
+        10,
+      )
+      const eveningHour = parseInt(
+        String(settings.night_reminder_time ?? "21").split(":")[0],
+        10,
+      )
 
-      console.log(`User ${profile.id} (${profile.display_name}) local time: ${localDateStr} ${hour}:00, timezone: ${timezone}`)
-
-      // Fetch today's record to check check-in statuses
-      const { data: todayRecord } = await supabaseClient
-        .from('daily_records')
-        .select('morning_complete, evening_complete')
-        .eq('user_id', profile.id)
-        .eq('date', localDateStr)
-        .maybeSingle()
-
-      const morningComplete = todayRecord?.morning_complete === true
-      const eveningComplete = todayRecord?.evening_complete === true
-
-      // --- A. Morning Check-in (Local Morning Hour) ---
-      if (prefs.morning_reminder !== false && hour === morningHour) {
-        if (!morningComplete) {
-          const morningCopies = [
-            "Rise and shine! Ready to crush your goals today? ☀️",
-            "Don't let yesterday win. Tap to set your morning intent!",
-            "Morning! Ready for a fresh start? Let's check in."
-          ]
-          const body = morningCopies[Math.floor(Math.random() * morningCopies.length)]
-          await dispatchNotification(profile.id, 'morning_reminder', 'Good morning! ✦', body, '/day?guided=morning')
-        }
+      const needsDailyRecord =
+        (prefs.morning_reminder !== false && hour === morningHour) ||
+        (prefs.evening_reminder !== false && hour === eveningHour)
+      let morningComplete = false
+      let eveningComplete = false
+      if (needsDailyRecord) {
+        const { data: todayRecord } = await supabaseClient
+          .from("daily_records")
+          .select("morning_complete, evening_complete")
+          .eq("user_id", userId)
+          .eq("date", localDate)
+          .maybeSingle()
+        morningComplete = todayRecord?.morning_complete === true
+        eveningComplete = todayRecord?.evening_complete === true
       }
 
-      // --- B. Evening Review (Local Evening Hour) ---
-      if (prefs.evening_reminder !== false && hour === eveningHour) {
-        if (!eveningComplete) {
-          const eveningCopies = [
-            "Before you drift off, let's lock in your wins. 🌙",
-            "How did today go? Write down that win of the day!",
-            "Just checking in. Let's do your evening review before bed."
-          ]
-          const body = eveningCopies[Math.floor(Math.random() * eveningCopies.length)]
-          await dispatchNotification(profile.id, 'evening_reminder', 'Time to reflect', body, '/day?guided=evening')
-        }
+      if (prefs.morning_reminder !== false && hour === morningHour && !morningComplete) {
+        await dispatch(userId, "morning_reminder", "morning", locale, "/day?guided=morning")
+      }
+      if (prefs.evening_reminder !== false && hour === eveningHour && !eveningComplete) {
+        await dispatch(userId, "evening_reminder", "evening", locale, "/day?guided=evening")
       }
 
-      // --- C. Tasks Due Today (7:00 AM Local) ---
       if (prefs.task_due_today !== false && hour === 7) {
-        const { count, error: taskError } = await supabaseClient
-          .from('tasks')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', profile.id)
-          .eq('date', localDateStr)
-          .eq('completed', false)
-          .eq('skipped', false)
-
-        if (!taskError && count && count > 0) {
-          const taskDueCopies = [
-            `You've got ${count} tasks today! No pressure, but they aren't going to complete themselves.`,
-            `Today's checklist is waiting. Tap to see what's on the menu (count: ${count}). 📝`
-          ]
-          const body = taskDueCopies[Math.floor(Math.random() * taskDueCopies.length)]
-          await dispatchNotification(profile.id, 'task.reminder', 'Tasks for today', body, '/tasks', { task_count: count })
+        const { count, error } = await supabaseClient
+          .from("tasks")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .eq("date", localDate)
+          .eq("completed", false)
+          .eq("skipped", false)
+          .is("deleted_at", null)
+        if (!error && count && count > 0) {
+          await dispatch(
+            userId, "task.reminder", "tasks_today", locale, "/tasks",
+            { count }, { task_count: count },
+          )
         }
       }
 
-      // --- D. Task Overdue (9:00 AM Local) ---
       if (prefs.task_overdue !== false && hour === 9) {
-        const { count, error: taskError } = await supabaseClient
-          .from('tasks')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', profile.id)
-          .lt('date', localDateStr)
-          .eq('completed', false)
-          .eq('skipped', false)
-
-        if (!taskError && count && count > 0) {
-          const overdueCopies = [
-            `Uh oh, those ${count} tasks from yesterday are still hanging out. Let's tidy them up!`,
-            `Remember me? Your ${count} overdue tasks do! Let's get back on track.`
-          ]
-          const body = overdueCopies[Math.floor(Math.random() * overdueCopies.length)]
-          await dispatchNotification(profile.id, 'task.reminder', 'Overdue tasks', body, '/tasks', { task_count: count, overdue: true })
+        const { count, error } = await supabaseClient
+          .from("tasks")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .lt("date", localDate)
+          .eq("completed", false)
+          .eq("skipped", false)
+          .is("deleted_at", null)
+        if (!error && count && count > 0) {
+          await dispatch(
+            userId, "task.reminder", "tasks_overdue", locale, "/tasks",
+            { count }, { task_count: count, overdue: true },
+          )
         }
       }
 
-      // --- E. Habit Streak at Risk (8:00 PM Local) ---
       if (prefs.streak_alert !== false && hour === 20) {
         const { data: habits } = await supabaseClient
-          .from('goals')
-          .select('id, name')
-          .eq('user_id', profile.id)
-          .eq('tracker_type', 'habit')
-          .eq('state', 'active')
-          .gt('habit_streak', 0)
-
-        const uncheckedHabits: string[] = []
+          .from("goals")
+          .select("id, name")
+          .eq("user_id", userId)
+          .eq("tracker_type", "habit")
+          .eq("state", "active")
+          .gt("habit_streak", 0)
+          .is("deleted_at", null)
+          .limit(50)
         if (habits && habits.length > 0) {
-          for (const habit of habits) {
-            const { data: log } = await supabaseClient
-              .from('habit_logs')
-              .select('id')
-              .eq('goal_id', habit.id)
-              .eq('date', localDateStr)
-              .maybeSingle()
-            if (!log) {
-              uncheckedHabits.push(habit.name)
-            }
+          // One batched lookup instead of one query per habit.
+          const { data: logs } = await supabaseClient
+            .from("habit_logs")
+            .select("goal_id")
+            .in("goal_id", habits.map((h: { id: string }) => h.id))
+            .eq("date", localDate)
+            .is("deleted_at", null)
+          const checked = new Set((logs ?? []).map((l: { goal_id: string }) => l.goal_id))
+          const unchecked = habits
+            .filter((h: { id: string }) => !checked.has(h.id))
+            .map((h: { name: string }) => h.name)
+          if (unchecked.length > 0) {
+            const names = unchecked.slice(0, 2).join(locale === "fr" ? " et " : " and ")
+            const label = unchecked.length > 2 ? `${names}…` : names
+            await dispatch(
+              userId, "streak_alert", "streak", locale, "/goals",
+              { habits: label }, { habit_count: unchecked.length },
+            )
           }
         }
-
-        if (uncheckedHabits.length > 0) {
-          const habitNames = uncheckedHabits.slice(0, 2).join(' and ')
-          const habitStr = uncheckedHabits.length > 2 ? `${habitNames}, and others` : habitNames
-          
-          const streakCopies = [
-            `Protect the streak! Keep the flame alive on your "${habitStr}" habit. 🔥`,
-            `Don't let your "${habitStr}" streak go cold tonight!`
-          ]
-          const body = streakCopies[Math.floor(Math.random() * streakCopies.length)]
-          await dispatchNotification(profile.id, 'streak_alert', 'Streak at risk!', body, '/goals', { habits: uncheckedHabits })
-        }
       }
 
-      // --- F. Weekly Review (Sunday 7:00 PM Local) ---
-      if (prefs.weekly_review !== false && hour === 19 && weekday === 'Sunday') {
-        const weeklyCopies = [
-          "It's Sunday! Time to look back at your week. Let's see how you did!",
-          "Ready for your weekly wrap-up? Tap to review your progress. 📊"
-        ]
-        const body = weeklyCopies[Math.floor(Math.random() * weeklyCopies.length)]
-        await dispatchNotification(profile.id, 'weekly_review', 'Weekly Review', body, '/day/history')
+      if (prefs.weekly_review !== false && hour === 19 && weekday === "Sunday") {
+        await dispatch(userId, "weekly_review", "weekly", locale, "/day/history")
       }
-    }
-
-    return new Response(JSON.stringify({ ok: true }), {
-      headers: { "Content-Type": "application/json" },
-      status: 200,
     })
-  } catch (error: any) {
-    console.error("send-notifications error:", error)
-    return new Response(JSON.stringify({ error: error.message }), {
-      headers: { "Content-Type": "application/json" },
-      status: 400,
-    })
+  } catch {
+    console.error("[send-notifications] run failed")
+    return json({ ok: false, error: "Notification run failed", ...stats }, 502)
   }
+
+  console.log(
+    `[send-notifications] processed=${stats.processed} dispatched=${stats.dispatched} duplicates=${stats.skipped_duplicate} errors=${stats.errors}`,
+  )
+  return json({ ok: true, ...stats })
 })

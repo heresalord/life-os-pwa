@@ -19,8 +19,8 @@ if (!supabaseUrl || !supabaseAnonKey) {
  * run the generation script to regenerate it from the live schema.
  *
  * There is intentionally no `as any` escape hatch exported from this file.
- * The only remaining internal cast is in sync.ts where dynamic table names
- * are required — that will be resolved in Phase 3 (sync engine simplification).
+ * The one narrow untyped boundary for dynamic table names lives in
+ * src/lib/online.ts until the generated types are refreshed.
  */
 export const supabase = createClient<Database>(
   supabaseUrl     || 'https://placeholder.supabase.co',

@@ -1,96 +1,33 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useDb } from '../db/DbContext'
-import { enqueueOutboxItem } from '../lib/sync'
+import {
+  insertRow,
+  selectRow,
+  selectRows,
+  softDeleteRow,
+  table,
+  throwIfError,
+  updateRow,
+  upsertRow,
+} from '../lib/online'
+import type { Goal, GoalEvent, HabitLog, Milestone } from '../types/models'
 import { useAuth } from './useAuth'
-import { subDays, format } from 'date-fns'
 import { QK } from '../lib/queryKeys'
+import {
+  calculateHabitStreak,
+  type HabitScheduleLike,
+} from '../lib/domainHelpers'
+import { getUserLocalDate } from '../lib/dateUtils'
+import { useAppStore } from '../store/useAppStore'
 import { hapticSuccess, hapticMedium } from '../lib/haptics'
 
 type AnyItem = { id: string; [key: string]: unknown }
 
-function calculateStreak(
-  logs: { date: string; value: number }[],
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  schedule: any,
-  todayStr: string = format(new Date(), 'yyyy-MM-dd')
-) {
-  const checkedDates = new Set(logs.filter(l => l.value === 1).map(l => l.date))
-
-  if (checkedDates.size === 0) {
-    return { streak: 0, lastCheckin: null }
-  }
-
-  let freq = 'daily'
-  let days: number[] = []
-  if (schedule && typeof schedule === 'object') {
-    freq = schedule.frequency || 'daily'
-    days = Array.isArray(schedule.days) ? schedule.days : []
-  }
-
-  const parseDate = (dStr: string) => new Date(dStr + 'T12:00:00')
-  const baseToday = parseDate(todayStr)
-  const yesterdayStr = format(subDays(baseToday, 1), 'yyyy-MM-dd')
-
-  let streak = 0
-  let lastCheckin: string | null = null
-
-  const isScheduled = (d: Date) => {
-    if (freq === 'weekly') {
-      if (days.length === 0) return true
-      return days.includes(d.getDay())
-    }
-    if (days.length === 0) return true
-    return days.includes(d.getDay())
-  }
-
-  const todayChecked = checkedDates.has(todayStr)
-
-  if (todayChecked) {
-    streak = 1
-    lastCheckin = todayStr
-  }
-
-  let curr = subDays(baseToday, 1)
-
-  for (let i = 0; i < 365; i++) {
-    const currStr = format(curr, 'yyyy-MM-dd')
-    const scheduled = isScheduled(curr)
-
-    if (scheduled) {
-      if (checkedDates.has(currStr)) {
-        if (!lastCheckin) lastCheckin = currStr
-        streak++
-      } else {
-        break
-      }
-    }
-    curr = subDays(curr, 1)
-  }
-
-  if (streak === 0 && checkedDates.has(yesterdayStr)) {
-    let tempStreak = 0
-    let tempCurr = subDays(baseToday, 1)
-    for (let i = 0; i < 365; i++) {
-      const currStr = format(tempCurr, 'yyyy-MM-dd')
-      const scheduled = isScheduled(tempCurr)
-      if (scheduled) {
-        if (checkedDates.has(currStr)) {
-          if (!lastCheckin) lastCheckin = currStr
-          tempStreak++
-        } else {
-          break
-        }
-      }
-      tempCurr = subDays(tempCurr, 1)
-    }
-    streak = tempStreak
-  }
-
-  return { streak, lastCheckin }
-}
+// Streaks are always derived from habit logs (see calculateHabitStreak in
+// domainHelpers); the denormalized habit_streak/last_checkin columns are a
+// cache written from that derivation, never a source of truth.
+const calculateStreak = calculateHabitStreak
 
 export function useGoalMutations() {
-  const db = useDb()
   const { user } = useAuth()
   const qc = useQueryClient()
 
@@ -113,7 +50,7 @@ export function useGoalMutations() {
       habit_schedule?: { frequency: 'daily' | 'weekly'; days: number[] }
       project_id?: string | null
     }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const now = new Date().toISOString()
       const goal = {
         id: crypto.randomUUID(),
@@ -137,17 +74,13 @@ export function useGoalMutations() {
         created_at: now,
         updated_at: now,
       }
-      await db.transaction('rw', [db.goals, db.outbox], async () => {
-        await db.goals.add(goal as Parameters<typeof db.goals.add>[0])
-        await enqueueOutboxItem(db, 'goals', 'insert', goal.id, goal, null)
-      })
-      return goal
+      return insertRow<Goal>('goals', { ...goal, deleted_at: null })
     },
     onMutate: async (payload) => {
       await qc.cancelQueries({ queryKey: activeKey })
       const previous = qc.getQueryData<AnyItem[]>(activeKey)
       const optimistic: AnyItem = {
-        id: `opt-${Date.now()}`,
+        id: `opt-${crypto.randomUUID()}`,
         user_id: user?.id,
         name: payload.name,
         target: payload.target,
@@ -179,23 +112,9 @@ export function useGoalMutations() {
 
   const updateGoal = useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Record<string, unknown> }) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.goals, db.outbox], async () => {
-        const existing = await db.goals.get(id)
-        await db.goals.update(id, { ...updates, updated_at: now })
-        const updated = await db.goals.get(id)
-        if (updated) {
-          await enqueueOutboxItem(
-            db,
-            'goals',
-            'update',
-            id,
-            updated as unknown as Record<string, unknown>,
-            existing?.updated_at || null
-          )
-        }
-      })
+      const updated = await updateRow<Goal>('goals', id, updates)
       qc.invalidateQueries({ queryKey: ['goal', id] })
+      return updated
     },
     onMutate: async ({ id, updates }) => {
       await qc.cancelQueries({ queryKey: activeKey })
@@ -215,15 +134,7 @@ export function useGoalMutations() {
 
   const deleteGoal = useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.goals, db.outbox], async () => {
-        await db.goals.delete(id)
-        await enqueueOutboxItem(db, 'goals', 'delete', id, {
-          id,
-          deleted_at: now,
-          updated_at: now,
-        })
-      })
+      await softDeleteRow('goals', id)
     },
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey: activeKey })
@@ -245,7 +156,7 @@ export function useGoalMutations() {
       event_type?: 'add' | 'subtract'
       note?: string
     }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const now = new Date().toISOString()
       const event = {
         id: crypto.randomUUID(),
@@ -262,25 +173,9 @@ export function useGoalMutations() {
         created_at: now,
         updated_at: now,
       }
-      await db.transaction('rw', [db.goal_events, db.goals, db.outbox], async () => {
-        await db.goal_events.add(event as Parameters<typeof db.goal_events.add>[0])
-        await enqueueOutboxItem(db, 'goal_events', 'insert', event.id, event, null)
-
-        const existingGoal = await db.goals.get(payload.goal_id)
-        await db.goals.update(payload.goal_id, { updated_at: now })
-        const updatedGoal = await db.goals.get(payload.goal_id)
-        if (updatedGoal) {
-          await enqueueOutboxItem(
-            db,
-            'goals',
-            'update',
-            updatedGoal.id,
-            updatedGoal as unknown as Record<string, unknown>,
-            existingGoal?.updated_at || null
-          )
-        }
-      })
-      return event
+      const inserted = await insertRow<GoalEvent>('goal_events', { ...event, deleted_at: null })
+      await updateRow('goals', payload.goal_id, {})
+      return inserted
     },
     onSettled: () => {
       invalidateEvents()
@@ -296,64 +191,41 @@ export function useGoalMutations() {
       value: number
       note?: string
     }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const now = new Date().toISOString()
-      let createdLog: Record<string, unknown> | undefined
-
-      await db.transaction('rw', [db.habit_logs, db.goals, db.outbox], async () => {
-        const existing = await db.habit_logs
-          .where({ goal_id: payload.goal_id, date: payload.date })
-          .first()
-        const log = {
-          id: existing?.id ?? crypto.randomUUID(),
+      // Natural-key upsert on (goal_id, date): one live log per day.
+      const log = await upsertRow<HabitLog>(
+        'habit_logs',
+        {
           user_id: user.id,
           goal_id: payload.goal_id,
           date: payload.date,
           value: payload.value,
           note: payload.note ?? null,
-          created_at: existing?.created_at ?? now,
+          deleted_at: null,
           updated_at: now,
-        }
-        await db.habit_logs.put(log)
-        await enqueueOutboxItem(
-          db,
-          'habit_logs',
-          existing ? 'update' : 'insert',
-          log.id,
-          log,
-          existing?.updated_at || null
-        )
-        createdLog = log
+        },
+        'goal_id,date',
+      )
 
-        const logs = await db.habit_logs.where('goal_id').equals(payload.goal_id).toArray()
-        const goal = await db.goals.get(payload.goal_id)
-        if (goal) {
-          const { streak, lastCheckin } = calculateStreak(
-            logs,
-            goal.habit_schedule,
-            format(new Date(), 'yyyy-MM-dd')
-          )
-          await db.goals.update(payload.goal_id, {
-            habit_streak: streak,
-            last_checkin: lastCheckin,
-            updated_at: now,
-          })
-          const updatedGoal = await db.goals.get(payload.goal_id)
-          if (updatedGoal) {
-            await enqueueOutboxItem(
-              db,
-              'goals',
-              'update',
-              updatedGoal.id,
-              updatedGoal as unknown as Record<string, unknown>,
-              goal.updated_at || null
-            )
-          }
-        }
-      })
+      const [logs, goal] = await Promise.all([
+        selectRows<HabitLog>('habit_logs', user.id, q => q.eq('goal_id', payload.goal_id)),
+        selectRow<Goal>('goals', payload.goal_id),
+      ])
+      if (goal) {
+        const { streak, lastCheckin } = calculateStreak(
+          logs,
+          goal.habit_schedule as HabitScheduleLike | null,
+          getUserLocalDate(useAppStore.getState().timezone)
+        )
+        await updateRow('goals', payload.goal_id, {
+          habit_streak: streak,
+          last_checkin: lastCheckin,
+        })
+      }
 
       void hapticSuccess()
-      return createdLog
+      return log as unknown as Record<string, unknown>
     },
     onMutate: async (payload) => {
       await qc.cancelQueries({ queryKey: activeKey })
@@ -367,7 +239,7 @@ export function useGoalMutations() {
       const prevAllLogs = qc.getQueryData<AnyItem[]>(allLogsKey)
 
       const optLog = {
-        id: `opt-${Date.now()}`,
+        id: `opt-${crypto.randomUUID()}`,
         user_id: user?.id,
         goal_id: payload.goal_id,
         date: payload.date,
@@ -398,8 +270,8 @@ export function useGoalMutations() {
           const { streak, lastCheckin } = calculateStreak(
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             mergedLogs as any,
-            g.habit_schedule,
-            format(new Date(), 'yyyy-MM-dd')
+            g.habit_schedule as HabitScheduleLike | null,
+            getUserLocalDate(useAppStore.getState().timezone)
           )
           return {
             ...g,
@@ -432,48 +304,31 @@ export function useGoalMutations() {
 
   const deleteHabitLog = useMutation({
     mutationFn: async (payload: { goal_id: string; date: string }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const now = new Date().toISOString()
+      const { error } = await table('habit_logs')
+        .update({ deleted_at: now, updated_at: now })
+        .eq('user_id', user.id)
+        .eq('goal_id', payload.goal_id)
+        .eq('date', payload.date)
+        .is('deleted_at', null)
+      throwIfError(error)
 
-      await db.transaction('rw', [db.habit_logs, db.goals, db.outbox], async () => {
-        const existing = await db.habit_logs
-          .where({ goal_id: payload.goal_id, date: payload.date })
-          .toArray()
-        for (const log of existing) {
-          await db.habit_logs.delete(log.id)
-          await enqueueOutboxItem(db, 'habit_logs', 'delete', log.id, {
-            id: log.id,
-            deleted_at: now,
-            updated_at: now,
-          })
-        }
-
-        const logs = await db.habit_logs.where('goal_id').equals(payload.goal_id).toArray()
-        const goal = await db.goals.get(payload.goal_id)
-        if (goal) {
-          const { streak, lastCheckin } = calculateStreak(
-            logs,
-            goal.habit_schedule,
-            format(new Date(), 'yyyy-MM-dd')
-          )
-          await db.goals.update(payload.goal_id, {
-            habit_streak: streak,
-            last_checkin: lastCheckin,
-            updated_at: now,
-          })
-          const updatedGoal = await db.goals.get(payload.goal_id)
-          if (updatedGoal) {
-            await enqueueOutboxItem(
-              db,
-              'goals',
-              'update',
-              updatedGoal.id,
-              updatedGoal as unknown as Record<string, unknown>,
-              goal.updated_at || null
-            )
-          }
-        }
-      })
+      const [logs, goal] = await Promise.all([
+        selectRows<HabitLog>('habit_logs', user.id, q => q.eq('goal_id', payload.goal_id)),
+        selectRow<Goal>('goals', payload.goal_id),
+      ])
+      if (goal) {
+        const { streak, lastCheckin } = calculateStreak(
+          logs,
+          goal.habit_schedule as HabitScheduleLike | null,
+          getUserLocalDate(useAppStore.getState().timezone)
+        )
+        await updateRow('goals', payload.goal_id, {
+          habit_streak: streak,
+          last_checkin: lastCheckin,
+        })
+      }
 
       void hapticMedium()
     },
@@ -507,8 +362,8 @@ export function useGoalMutations() {
           const { streak, lastCheckin } = calculateStreak(
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             mergedLogs as any,
-            g.habit_schedule,
-            format(new Date(), 'yyyy-MM-dd')
+            g.habit_schedule as HabitScheduleLike | null,
+            getUserLocalDate(useAppStore.getState().timezone)
           )
           return {
             ...g,
@@ -541,7 +396,7 @@ export function useGoalMutations() {
 
   const addMilestone = useMutation({
     mutationFn: async (payload: { goal_id: string; title: string; due_date?: string }) => {
-      if (!user) return
+      if (!user) throw new Error('User not authenticated')
       const now = new Date().toISOString()
       const milestone = {
         id: crypto.randomUUID(),
@@ -553,11 +408,7 @@ export function useGoalMutations() {
         created_at: now,
         updated_at: now,
       }
-      await db.transaction('rw', [db.milestones, db.outbox], async () => {
-        await db.milestones.put(milestone)
-        await enqueueOutboxItem(db, 'milestones', 'insert', milestone.id, milestone, null)
-      })
-      return milestone
+      return insertRow<Milestone>('milestones', { ...milestone, deleted_at: null })
     },
     onSettled: () => {
       invalidateMilestones()
@@ -567,36 +418,12 @@ export function useGoalMutations() {
 
   const toggleMilestone = useMutation({
     mutationFn: async (payload: { id: string; completed: boolean }) => {
-      if (!user) return
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.milestones, db.goals, db.outbox], async () => {
-        const existing = await db.milestones.get(payload.id)
-        await db.milestones.update(payload.id, { completed: payload.completed, updated_at: now })
-        const updated = await db.milestones.get(payload.id)
-        if (updated) {
-          await enqueueOutboxItem(
-            db,
-            'milestones',
-            'update',
-            payload.id,
-            updated as unknown as Record<string, unknown>,
-            existing?.updated_at || null
-          )
-          const existingGoal = await db.goals.get(updated.goal_id)
-          await db.goals.update(updated.goal_id, { updated_at: now })
-          const updatedGoal = await db.goals.get(updated.goal_id)
-          if (updatedGoal) {
-            await enqueueOutboxItem(
-              db,
-              'goals',
-              'update',
-              updatedGoal.id,
-              updatedGoal as unknown as Record<string, unknown>,
-              existingGoal?.updated_at || null
-            )
-          }
-        }
+      if (!user) throw new Error('User not authenticated')
+      const updated = await updateRow<Milestone>('milestones', payload.id, {
+        completed: payload.completed,
       })
+      await updateRow('goals', updated.goal_id, {})
+      return updated
     },
     onSettled: () => {
       invalidateMilestones()
@@ -607,30 +434,10 @@ export function useGoalMutations() {
 
   const deleteMilestone = useMutation({
     mutationFn: async (id: string) => {
-      const now = new Date().toISOString()
-      await db.transaction('rw', [db.milestones, db.goals, db.outbox], async () => {
-        const milestone = await db.milestones.get(id)
-        if (!milestone) return
-        await db.milestones.delete(id)
-        await enqueueOutboxItem(db, 'milestones', 'delete', id, {
-          id,
-          deleted_at: now,
-          updated_at: now,
-        })
-        const existingGoal = await db.goals.get(milestone.goal_id)
-        await db.goals.update(milestone.goal_id, { updated_at: now })
-        const updatedGoal = await db.goals.get(milestone.goal_id)
-        if (updatedGoal) {
-          await enqueueOutboxItem(
-            db,
-            'goals',
-            'update',
-            updatedGoal.id,
-            updatedGoal as unknown as Record<string, unknown>,
-            existingGoal?.updated_at || null
-          )
-        }
-      })
+      const milestone = await selectRow<Milestone>('milestones', id)
+      if (!milestone) return
+      await softDeleteRow('milestones', id)
+      await updateRow('goals', milestone.goal_id, {})
     },
     onSettled: () => {
       invalidateMilestones()

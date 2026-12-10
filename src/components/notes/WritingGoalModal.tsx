@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { X, Flame, PenLine, Check } from 'lucide-react'
 import { haptic } from '../../lib/haptic'
+import { useTranslation } from '../../i18n'
 
 interface WritingGoalModalProps {
   open: boolean
@@ -22,6 +23,7 @@ export function WritingGoalModal({
   thisMonthCount,
   streak,
 }: WritingGoalModalProps) {
+  const { t, formatNumber, formatPercent } = useTranslation()
   const [goal, setGoal] = useState<number>(currentGoal)
 
   const pct = Math.min(Math.round((thisMonthCount / goal) * 100), 100)
@@ -57,14 +59,16 @@ export function WritingGoalModal({
               </div>
               <div>
                 <Dialog.Title className="text-base font-display font-bold text-text">
-                  Monthly Writing Goal
+                  {t('core.notes.goal_title')}
                 </Dialog.Title>
-                <p className="text-xs text-text-muted">Track consistency and daily reflection</p>
+                <p className="text-xs text-text-muted">{t('core.notes.goal_subtitle')}</p>
               </div>
             </div>
             <button
+              type="button"
+              aria-label={t('common.close')}
               onClick={onClose}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+              className="w-11 h-11 rounded-full flex items-center justify-center text-text-muted hover:text-text hover:bg-surface-2 transition-colors focus-visible:outline-2 focus-visible:outline-accent"
             >
               <X size={16} />
             </button>
@@ -95,32 +99,32 @@ export function WritingGoalModal({
                   className="transition-all duration-700 ease-out"
                 />
               </svg>
-              <span className="absolute text-xs font-bold text-text font-display">{pct}%</span>
+              <span className="absolute text-xs font-bold text-text font-display">{formatPercent(pct / 100)}</span>
             </div>
 
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between mb-1">
                 <p className="text-sm font-bold text-text font-display">
-                  {thisMonthCount} <span className="text-xs font-normal text-text-muted">of {goal} notes</span>
+                  {t('core.notes.goal_progress', { count: formatNumber(thisMonthCount), goal })}
                 </p>
                 {streak > 1 && (
                   <span className="flex items-center gap-1 text-xs font-bold text-warning">
-                    <Flame size={13} className="fill-warning" /> {streak} day streak
+                    <Flame size={13} className="fill-warning" /> {t('core.notes.goal_streak', { count: streak })}
                   </span>
                 )}
               </div>
               <p className="text-xs text-text-secondary leading-snug">
                 {pct >= 100
-                  ? '🎉 Monthly goal achieved! Keep writing freely.'
-                  : `${goal - thisMonthCount} more note${goal - thisMonthCount > 1 ? 's' : ''} to reach your monthly goal.`}
+                  ? t('core.notes.goal_achieved')
+                  : t('core.notes.goal_remaining', { count: goal - thisMonthCount })}
               </p>
             </div>
           </div>
 
           <form onSubmit={handleSave} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
-                Target notes this month
+              <label htmlFor="writing-goal-custom" className="block text-xs font-semibold text-text-secondary uppercase tracking-wider mb-2">
+                {t('core.notes.goal_target')}
               </label>
 
               {/* Preset chips */}
@@ -129,6 +133,8 @@ export function WritingGoalModal({
                   <button
                     key={preset}
                     type="button"
+                    aria-pressed={goal === preset}
+                    aria-label={t('core.notes.goal_preset', { count: preset })}
                     onClick={() => {
                       haptic('light')
                       setGoal(preset)
@@ -139,12 +145,13 @@ export function WritingGoalModal({
                         : 'bg-surface-2 border-border text-text-secondary hover:text-text hover:border-accent/40'
                     }`}
                   >
-                    {preset}
+                    {formatNumber(preset)}
                   </button>
                 ))}
               </div>
 
               <input
+                id="writing-goal-custom"
                 type="number"
                 min="1"
                 max="200"
@@ -153,24 +160,24 @@ export function WritingGoalModal({
                   const val = parseInt(e.target.value)
                   if (!isNaN(val) && val > 0) setGoal(val)
                 }}
-                className="w-full bg-surface-2 border border-border rounded-xl px-4 py-2.5 text-sm text-text focus:border-accent focus:outline-none transition-colors"
-                placeholder="Custom goal…"
+                className="w-full bg-surface-2 border border-border rounded-xl px-4 py-2.5 text-sm text-text focus:border-accent transition-colors"
+                placeholder={t('core.notes.goal_custom_placeholder')}
               />
             </div>
 
             <div className="flex gap-2 pt-2">
-              <button
+              <button aria-label={t('common.cancel')}
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2.5 rounded-xl border border-border text-text-secondary hover:text-text hover:bg-surface-2 text-xs font-semibold transition-colors"
+                className="flex-1 py-2.5 min-h-11 rounded-xl border border-border text-text-secondary hover:text-text hover:bg-surface-2 text-xs font-semibold transition-colors"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
-              <button
+              <button aria-label={t('core.notes.goal_save')}
                 type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-accent text-bg hover:opacity-90 active:scale-98 text-xs font-semibold transition-all shadow-sm flex items-center justify-center gap-1.5"
+                className="flex-1 py-2.5 min-h-11 rounded-xl bg-accent text-bg hover:opacity-90 active:scale-98 text-xs font-semibold transition-all shadow-sm flex items-center justify-center gap-1.5"
               >
-                <Check size={14} strokeWidth={2.5} /> Save Goal
+                <Check size={14} strokeWidth={2.5} /> {t('core.notes.goal_save')}
               </button>
             </div>
           </form>

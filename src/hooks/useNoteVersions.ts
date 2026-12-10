@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './useAuth'
-import type { NoteVersion } from '../db/schema'
+import type { NoteVersion } from '../types/models'
 
 export function useNoteVersions(noteId?: string) {
   const { user } = useAuth()
 
   return useQuery({
-    queryKey: ['note_versions', noteId],
+    queryKey: ['note_versions', noteId, user?.id],
     enabled: !!user && !!noteId,
     queryFn: async () => {
       if (!noteId) return []
@@ -17,10 +17,7 @@ export function useNoteVersions(noteId?: string) {
         .eq('note_id', noteId)
         .order('created_at', { ascending: false })
 
-      if (error) {
-        console.warn('[useNoteVersions] Error fetching note versions:', error.message)
-        return []
-      }
+      if (error) throw error
 
       return (data ?? []) as NoteVersion[]
     },

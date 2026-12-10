@@ -6,6 +6,7 @@ import { AddGoalModal } from '../../components/goals/AddGoalModal'
 import { EmptyState } from '../../components/EmptyState'
 import { GoalGridSkeleton } from '../../components/Skeleton'
 import { useTranslation } from '../../i18n'
+import { useUserSettings } from '../../hooks/useUserSettings'
 import { haptic } from '../../lib/haptic'
 import { format } from 'date-fns'
 import {
@@ -35,20 +36,20 @@ import clsx from 'clsx'
 type TrackerTypeFilter = 'all' | 'target' | 'habit' | 'average' | 'project'
 
 const TYPE_FILTERS = [
-  { value: 'all', labelKey: 'goals.all', defaultLabel: 'All', icon: Layers },
-  { value: 'target', labelKey: 'goals.targets', defaultLabel: 'Targets', icon: Target },
-  { value: 'habit', labelKey: 'goals.habits', defaultLabel: 'Habits', icon: Flame },
-  { value: 'average', labelKey: 'goals.averages', defaultLabel: 'Averages', icon: TrendingUp },
-  { value: 'project', labelKey: 'goals.projects', defaultLabel: 'Projects', icon: MilestoneIcon },
+  { value: 'all', labelKey: 'goals.all', icon: Layers },
+  { value: 'target', labelKey: 'goals.targets', icon: Target },
+  { value: 'habit', labelKey: 'goals.habits', icon: Flame },
+  { value: 'average', labelKey: 'goals.averages', icon: TrendingUp },
+  { value: 'project', labelKey: 'goals.projects', icon: MilestoneIcon },
 ] as const
 
 type StateFilter = 'active' | 'completed' | 'abandoned' | 'archived'
 
-const STATE_FILTERS: { value: StateFilter; label: string; icon: React.ComponentType<any> }[] = [
-  { value: 'active',    label: 'Active',       icon: Target },
-  { value: 'completed', label: 'Done',         icon: CheckCircle2 },
-  { value: 'abandoned', label: 'Abandoned',    icon: Archive },
-  { value: 'archived',  label: 'Auto-archived',icon: Clock },
+const STATE_FILTERS: { value: StateFilter; labelKey: string; icon: React.ComponentType<any> }[] = [
+  { value: 'active',    labelKey: 'domains.goals.stateActive',    icon: Target },
+  { value: 'completed', labelKey: 'domains.goals.stateDone',      icon: CheckCircle2 },
+  { value: 'abandoned', labelKey: 'domains.goals.stateAbandoned', icon: Archive },
+  { value: 'archived',  labelKey: 'domains.goals.stateArchived',  icon: Clock },
 ]
 
 const CATEGORY_CHIPS = [
@@ -66,7 +67,9 @@ const CATEGORY_CHIPS = [
 ]
 
 export function GoalsPage() {
-  const { t } = useTranslation()
+  const { t, formatCurrency } = useTranslation()
+  const { data: settings } = useUserSettings()
+  const currency = settings?.currency ?? 'USD'
   const [selectedType, setSelectedType] = useState<TrackerTypeFilter>('all')
   const [selectedCategory, setSelectedCategory] = useState<string>('All')
   const [stateFilter, setStateFilter] = useState<StateFilter>('active')
@@ -92,28 +95,30 @@ export function GoalsPage() {
       <header className="flex items-center justify-between pb-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-text">
-            {t('goals.title', 'Goals')}
+            {t('goals.title')}
           </h1>
           <p className="text-xs text-text-secondary mt-0.5">
-            {t('goals.track_build_habits', 'Track, build habits, and complete milestones')}
+            {t('goals.track_build_habits')}
           </p>
         </div>
         {/* State filter chips — pinned, always visible */}
         <div className="flex items-center gap-2">
         <div className="flex items-center gap-1 p-1 bg-surface-2 border border-border rounded-xl">
-          {STATE_FILTERS.map(({ value, label, icon: Icon }) => (
+          {STATE_FILTERS.map(({ value, labelKey, icon: Icon }) => (
             <button
               key={value}
+              aria-pressed={stateFilter === value}
+              aria-label={t(labelKey)}
               onClick={() => setStateFilter(value)}
               className={clsx(
-                'flex items-center gap-1 px-3 py-1 rounded-lg text-[11px] font-semibold transition-all',
+                'flex items-center gap-1 px-3 py-1 rounded-lg text-xs font-semibold transition-all',
                 stateFilter === value
                   ? 'bg-surface text-text shadow-sm'
                   : 'text-text-muted hover:text-text'
               )}
             >
               <Icon size={11} />
-              <span className="hidden sm:inline">{label}</span>
+              <span className="hidden sm:inline">{t(labelKey)}</span>
             </button>
           ))}
         </div>
@@ -128,6 +133,7 @@ export function GoalsPage() {
           return (
             <button
               key={filter.value}
+              aria-pressed={isSelected}
               onClick={() => setSelectedType(filter.value)}
               className={clsx(
                 'flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium border transition-all flex-shrink-0 snap-start',
@@ -137,7 +143,7 @@ export function GoalsPage() {
               )}
             >
               <Icon size={12} />
-              <span>{t(filter.labelKey, filter.defaultLabel)}</span>
+              <span>{t(filter.labelKey)}</span>
             </button>
           )
         })}
@@ -150,6 +156,7 @@ export function GoalsPage() {
           return (
             <button
               key={cat.name}
+              aria-pressed={isSelected}
               onClick={() => setSelectedCategory(cat.name)}
               className={clsx(
                 'flex items-center gap-2 px-3 py-2 rounded-full text-xs font-medium border transition-all flex-shrink-0 snap-start',
@@ -173,17 +180,17 @@ export function GoalsPage() {
         <div className="space-y-6">
           <EmptyState
             icon={<Target size={40} />}
-            title={t('goals.no_goals_found', 'No goals found')}
-            message={t('goals.try_changing_filters', 'Try changing filters or set a new goal to begin.')}
+            title={t('goals.no_goals_found')}
+            message={t('goals.try_changing_filters')}
           />
           {selectedType === 'all' && selectedCategory === 'All' && stateFilter === 'active' && (
             <div className="space-y-3">
-              <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider pl-1">Suggested Goals to Start</h3>
+              <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider pl-1">{t('domains.goals.suggested')}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {[
-                  { name: 'Read 15 mins daily', tracker_type: 'habit', category: 'Learning', target: 1 },
-                  { name: 'Drink 2L Water', tracker_type: 'habit', category: 'Health', target: 1 },
-                  { name: 'Save $1,000', tracker_type: 'target', category: 'Finance', target: 1000, measurement_type: 'currency' }
+                  { name: t('domains.goals.suggestedRead'), tracker_type: 'habit', category: 'Learning', target: 1 },
+                  { name: t('domains.goals.suggestedWater'), tracker_type: 'habit', category: 'Health', target: 1 },
+                  { name: t('domains.goals.suggestedSave', { amount: formatCurrency(1000, currency) }), tracker_type: 'target', category: 'Finance', target: 1000, measurement_type: 'currency' }
                 ].map(s => (
                   <button
                     key={s.name}
@@ -200,10 +207,10 @@ export function GoalsPage() {
                     }}
                     className="p-4 bg-surface border border-border rounded-2xl text-left hover:bg-surface-2 transition-all shadow-[var(--shadow-card)] hover:scale-[1.02]"
                   >
-                    <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">{s.category}</p>
+                    <p className="text-xs text-text-muted uppercase tracking-wider font-semibold">{t(`goals.categories.${s.category}`, s.category)}</p>
                     <p className="font-semibold text-sm text-text mt-1">{s.name}</p>
-                    <p className="text-[10px] text-accent font-medium mt-2 flex items-center gap-1">
-                      + Add this goal
+                    <p className="text-xs text-accent font-medium mt-2 flex items-center gap-1">
+                      {t('domains.goals.addThisGoal')}
                     </p>
                   </button>
                 ))}

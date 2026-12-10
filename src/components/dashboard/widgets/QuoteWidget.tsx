@@ -3,8 +3,10 @@ import { useNavigate } from 'react-router-dom'
 import { Quote, ChevronRight, ChevronLeft } from 'lucide-react'
 import { useQuotesQuery } from '../../../hooks/useQuotesQuery'
 import { useAppStore } from '../../../store/useAppStore'
+import { useTranslation } from '../../../i18n'
 
 export function QuoteWidget() {
+  const { t, formatNumber } = useTranslation()
   const navigate = useNavigate()
   const { data: quotes = [] } = useQuotesQuery()
   const { quoteIntervalHours } = useAppStore()
@@ -34,16 +36,16 @@ export function QuoteWidget() {
   return (
     <div
       onClick={() => navigate('/books')}
-      className="bg-surface border border-border rounded-2xl p-4.5 flex flex-col justify-between h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
+      className="bg-surface border border-border rounded-[20px] p-4 flex flex-col justify-between h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Quote size={14} className="text-accent group-hover:scale-110 transition-transform" />
-          <span className="font-semibold text-text uppercase tracking-wider text-[11px]">Quote of the Day</span>
+          <span className="font-semibold text-text uppercase tracking-wider text-xs">{t('daily.quotes.of_the_day')}</span>
         </div>
-        <span className="text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded-full">
-          rotates {quoteIntervalHours}h
+        <span className="text-xs text-text-muted bg-surface-2 px-2 py-0.5 rounded-full">
+          {t('daily.quotes.rotates_hours', { count: quoteIntervalHours })}
         </span>
       </div>
 
@@ -51,19 +53,19 @@ export function QuoteWidget() {
       <div className="flex-1 flex flex-col justify-between gap-2 overflow-y-auto">
         {quotes.length === 0 ? (
           <p className="text-xs text-text-muted italic leading-relaxed py-4 my-auto text-center">
-            "No quotes saved yet — tap the speech bubble on any book to save a passage."
+            {t('daily.quotes.quoted', { text: t('daily.quotes.none_yet') })}
           </p>
         ) : (
           <>
             <blockquote className="text-xs text-text-secondary leading-relaxed italic my-auto font-medium pl-3 border-l-2 border-accent/30">
-              "{quote.text}"
+              {t('daily.quotes.quoted', { text: quote.text })}
             </blockquote>
             
             {/* Attribution */}
             {(quote.book_title || quote.book_author) && (
-              <p className="text-[10px] text-text-muted pl-3">
+              <p className="text-xs text-text-muted pl-3">
                 — {quote.book_author ? `${quote.book_author}` : ''}{quote.book_author && quote.book_title ? ', ' : ''}{quote.book_title ? <em>{quote.book_title}</em> : ''}
-                {quote.page ? ` · p. ${quote.page}` : ''}
+                {quote.page ? ` · ${t('daily.quotes.page', { page: formatNumber(quote.page) })}` : ''}
               </p>
             )}
 
@@ -72,18 +74,20 @@ export function QuoteWidget() {
               <div className="flex items-center justify-between pt-3 border-t border-border/40 flex-shrink-0">
                 <button
                   onClick={handlePrev}
-                  className="p-1 text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
-                  title="Previous quote"
+                  className="min-w-11 min-h-11 inline-flex items-center justify-center text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
+                  title={t('daily.quotes.previous')}
+                  aria-label={t('daily.quotes.previous')}
                 >
                   <ChevronLeft size={13} />
                 </button>
-                <span className="text-[9px] text-text-muted font-semibold">
-                  {currentIndex + 1} / {quotes.length}
+                <span className="text-xs text-text-muted font-semibold">
+                  {t('daily.quotes.position', { current: formatNumber(currentIndex + 1), total: formatNumber(quotes.length) })}
                 </span>
                 <button
                   onClick={handleNext}
-                  className="p-1 text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
-                  title="Next quote"
+                  className="min-w-11 min-h-11 inline-flex items-center justify-center text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
+                  title={t('daily.quotes.next')}
+                  aria-label={t('daily.quotes.next')}
                 >
                   <ChevronRight size={13} />
                 </button>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
-import type { Note } from '../../db/schema'
+import type { Note } from '../../types/models'
 import { Search, X } from 'lucide-react'
+import { useTranslation, matchesSearch } from '../../i18n'
 
 interface NoteLinkAutocompleteProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
@@ -31,6 +32,7 @@ export function NoteLinkAutocomplete({
   body,
   onBodyChange,
 }: NoteLinkAutocompleteProps) {
+  const { t } = useTranslation()
   const [match, setMatch] = useState<Match | null>(null)
   const [pos, setPos] = useState({ top: 0, left: 0 })
   const [cursor, setCursor] = useState(0)
@@ -71,9 +73,8 @@ export function NoteLinkAutocomplete({
 
   if (!match) return null
 
-  const query = match.query.toLowerCase()
   const suggestions = notes
-    .filter(n => n.title.toLowerCase().includes(query) && n.title.trim())
+    .filter(n => matchesSearch(match.query, n.title) && n.title.trim())
     .slice(0, 8)
 
   if (suggestions.length === 0) return null
@@ -101,26 +102,29 @@ export function NoteLinkAutocomplete({
     >
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
         <Search size={12} className="text-text-muted" />
-        <span className="text-xs text-text-muted">Link to note</span>
+        <span className="text-xs text-text-muted">{t('core.notes.link_to_note')}</span>
         <button
           type="button"
-          className="ml-auto text-text-muted hover:text-text"
+          aria-label={t('common.close')}
+          className="ml-auto text-text-muted hover:text-text min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg"
           onMouseDown={e => { e.preventDefault(); setMatch(null) }}
         >
           <X size={12} />
         </button>
       </div>
-      <div className="py-1 max-h-48 overflow-y-auto">
+      <div role="listbox" aria-label={t('core.notes.link_suggestions')} className="py-1 max-h-48 overflow-y-auto">
         {suggestions.map(note => (
           <button
             key={note.id}
             type="button"
+            role="option"
+            aria-selected={false}
             onMouseDown={e => { e.preventDefault(); insertLink(note.title) }}
             className="w-full text-left px-3 py-2 text-sm text-text hover:bg-surface-2 transition-colors truncate"
           >
             {note.title}
             {note.word_count > 0 && (
-              <span className="ml-2 text-xs text-text-muted">{note.word_count}w</span>
+              <span className="ml-2 text-xs text-text-muted">{t('core.common.word_count', { count: note.word_count })}</span>
             )}
           </button>
         ))}

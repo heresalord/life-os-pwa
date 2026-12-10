@@ -8,10 +8,13 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "verify": "tsc --noEmit && eslint src && vite build",
+    "verify": "tsc -b && eslint src && node scripts/check-i18n.mjs && node scripts/check-a11y.mjs && vite build",
     "test": "node --experimental-strip-types --test tests/**/*.test.ts",
     "types:supabase": "npx supabase gen types typescript --project-id $SUPABASE_PROJECT_ID --schema public > src/types/database.ts",
-    "prepare": "husky"
+    "prepare": "husky",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "check:a11y": "node scripts/check-a11y.mjs",
+    "typecheck": "tsc -b"
   },
   "dependencies": {
     "@capacitor/android": "^8.3.4",
@@ -37,8 +40,6 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.3.0",
     "date-fns-tz": "^3.2.0",
-    "dexie": "^4.4.2",
-    "dexie-react-hooks": "^4.4.0",
     "lucide-react": "^1.16.0",
     "papaparse": "^5.5.3",
     "react": "^19.2.6",

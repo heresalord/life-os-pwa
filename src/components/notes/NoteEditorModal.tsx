@@ -1,11 +1,11 @@
-import { useState, useEffect, useRef } from 'react'
+import { useId, useState, useEffect, useRef } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { X, Maximize2, Minimize2, Plus, ListTodo, Lock, Edit3, History, Send } from 'lucide-react'
 import { useNoteMutations } from '../../hooks/useNoteMutations'
 import { useTaskMutations } from '../../hooks/useTaskMutations'
 import { useAppStore } from '../../store/useAppStore'
 import { getUserLocalDate } from '../../lib/dateUtils'
-import type { Note } from '../../db/schema'
+import type { Note } from '../../types/models'
 import { extractTags, stripTags, applyTags, cleanTaskTitle } from '../../lib/noteTagUtils'
 import { useNotesQuery } from '../../hooks/useNotesQuery'
 import { RichTextToolbar } from './RichTextToolbar'
@@ -19,6 +19,7 @@ import remarkGfm from 'remark-gfm'
 import { haptic } from '../../lib/haptic'
 import { checklistMarkdownComponents } from '../../lib/markdownChecklist'
 import { useDraft } from '../../hooks/useDraft'
+import { useTranslation } from '../../i18n'
 
 function computeWordCount(text: string) {
   const t = text.trim()
@@ -38,6 +39,7 @@ export function NoteLinkedMarkdown({
   onOpenNote: (id: string) => void
   onBodyChange?: (next: string) => void
 }) {
+  const { t } = useTranslation()
   // Replace [[Note Title]] with a placeholder element hint
   const jsxParts = body.split(/(\[\[.*?\]\])/g).map((part, i) => {
     const m = part.match(/^\[\[(.*?)\]\]$/)
@@ -48,7 +50,7 @@ export function NoteLinkedMarkdown({
         <button
           key={i}
           onClick={() => linked && onOpenNote(linked.id)}
-          title={linked ? `Open "${title}"` : `Note "${title}" not found`}
+          title={linked ? t('core.notes.open_named', { title }) : t('core.notes.not_found_named', { title })}
           className={`text-accent underline underline-offset-2 hover:text-accent/80 transition-colors ${!linked ? 'opacity-50' : ''}`}
         >
           {title}
@@ -84,6 +86,8 @@ export function NoteEditorModal({
   isUnlocked?: boolean
   onUnlock?: (id: string) => void
 }) {
+  const { t, formatDate } = useTranslation()
+  const uid = useId()
   const [tags, setTags]         = useState<string[]>([])
   const [tagsDirty, setTagsDirty] = useState(false)
   const [tagInput, setTagInput] = useState('')
@@ -116,18 +120,39 @@ export function NoteEditorModal({
   const draftEnabled = !!note && open && !isLocked
   const baseUpdatedAtRef = useRef<string | null>(note?.updated_at ?? null)
   const lastTrackedNoteIdRef = useRef<string | null>(note?.id ?? null)
-  const titleDraftKey = note ? `draft:note:${note.id}:title` : 'draft:note:none:title'
-  const bodyDraftKey  = note ? `draft:note:${note.id}:body`  : 'draft:note:none:body'
+  // Drafts are scoped to the owning user so they can never surface in
+  // another account on a shared device.
+  const draftScope = note ? `${note.user_id}:${note.id}` : 'none'
+  const titleDraftKey = `draft:note:${draftScope}:title`
+  const bodyDraftKey  = `draft:note:${draftScope}:body`
+  // The draft base version is captured when the note is opened and held
+  // stable while editing: a remote update must not reset (discard) a dirty
+  // local draft. The stale base makes the server produce a conflict copy
+  // instead of silently overwriting either version.
+  const [draftBase, setDraftBase] = useState<string | null>(note?.updated_at ?? null)
+  useEffect(() => {
+    if (note && note.id !== lastTrackedNoteIdRef.current) {
+      setDraftBase(note.updated_at ?? null)
+    }
+  }, [note])
   const [title, setTitle, clearTitleDraft, { isDirty: isTitleDirty }] = useDraft(
     titleDraftKey,
     note?.title ?? '',
-    { enabled: draftEnabled, baseUpdatedAt: note?.updated_at }
+    { enabled: draftEnabled, baseUpdatedAt: draftBase }
   )
   const [body, setBody, clearBodyDraft, { isDirty: isBodyDirty }] = useDraft(
     bodyDraftKey,
     note ? stripTags(note.content || '') : '',
-    { enabled: draftEnabled, baseUpdatedAt: note?.updated_at }
+    { enabled: draftEnabled, baseUpdatedAt: draftBase }
   )
+  const titleRef = useRef(title)
+  const bodyRef = useRef(body)
+  useEffect(() => { titleRef.current = title }, [title])
+  useEffect(() => { bodyRef.current = body }, [body])
+  const hasRemoteConflict =
+    !!note && (isTitleDirty || isBodyDirty || tagsDirty) &&
+    !!note.updated_at && !!draftBase &&
+    note.updated_at !== draftBase
 
   useEffect(() => {
     if (!note) return
@@ -162,33 +187,52 @@ export function NoteEditorModal({
     }
   }, [note?.id, open, isLocked]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Remote content update while the editor is clean: follow it. While tags
+  // are dirty, keep the local tags (conflict state is surfaced instead).
+  useEffect(() => {
+    if (note && open && !isLocked && !tagsDirty) {
+      setTags(extractTags(note.content || ''))
+    }
+  }, [note?.content, open, isLocked, tagsDirty]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const buildContent = (b = body, t = tags) => applyTags(b, t)
 
   const handleSave = (b = body, t = tags, ttl = title) => {
     if (!note) return
-    const isDirty = isTitleDirty || isBodyDirty || tagsDirty
-    if (!isDirty) return
+    const content = buildContent(b, t)
+    // Dirtiness is judged from the values being saved, not from state flags
+    // that may not have updated yet (tag/toolbar saves pass fresh values).
+    const valuesChanged = ttl !== note.title || content !== (note.content || '')
+    if (!valuesChanged && !isTitleDirty && !isBodyDirty && !tagsDirty) return
 
     // Explicit deletion safety (Phase 0.3):
     // If the original note had content and new body is empty, only save if explicitly dirtied
     const origText = note.content ? stripTags(note.content).trim() : ''
-    if (origText.length > 0 && b.trim() === '' && !isBodyDirty) {
+    if (origText.length > 0 && b.trim() === '' && !isBodyDirty && b === body) {
       return
     }
+    if (!valuesChanged) return
 
-    const content = buildContent(b, t)
-    if (ttl !== note.title || content !== note.content) {
-      haptic('success')
-      updateNote.mutate({
+    haptic('success')
+    const savedTitle = ttl
+    const savedBody = b
+    updateNote.mutate(
+      {
         id: note.id,
         updates: { title: ttl, content },
         baseUpdatedAt: baseUpdatedAtRef.current,
-      })
-      // Clear draft after a confirmed save
-      clearTitleDraft()
-      clearBodyDraft()
-      setTagsDirty(false)
-    }
+      },
+      {
+        onSuccess: () => {
+          // Clear drafts only after the mutation succeeds, and only if the
+          // user has not typed anything newer in the meantime.
+          if (titleRef.current === savedTitle) clearTitleDraft()
+          if (bodyRef.current === savedBody) clearBodyDraft()
+          setTagsDirty(false)
+        },
+        // On error the draft stays in localStorage for recovery.
+      }
+    )
   }
 
   const handleClose = () => {
@@ -225,7 +269,7 @@ export function NoteEditorModal({
   }
 
   const handleSubmitTask = () => {
-    const finalTitle = taskTitleVal.trim() || 'New task'
+    const finalTitle = taskTitleVal.trim() || t('core.notes.new_task_fallback')
     let finalDate = today
     if (taskDateOption === 'note' && note?.date) {
       finalDate = note.date
@@ -257,9 +301,16 @@ export function NoteEditorModal({
 
           {/* Header */}
           <div className="flex flex-shrink-0 items-center justify-between p-4 border-b border-border gap-3">
-            {isLocked ? (
+            {hasRemoteConflict && !isLocked && (
+            <div className="flex-shrink-0 px-4 py-2 text-xs bg-accent/10 text-accent border-b border-border">
+              This note changed elsewhere while you were editing. Your draft is
+              kept; saving will preserve both versions.
+            </div>
+          )}
+
+          {isLocked ? (
               <span className="text-lg font-display text-text-muted flex items-center gap-2">
-                <Lock size={16} /> Locked Note
+                <Lock size={16} /> {t('core.notes.locked_note')}
               </span>
             ) : (
               <input
@@ -267,8 +318,8 @@ export function NoteEditorModal({
                 value={title}
                 onChange={e => setTitle(e.target.value)}
                 onBlur={() => handleSave()}
-                className="text-lg font-display text-text bg-transparent border-none focus:outline-none flex-1 min-w-0"
-                placeholder="Note Title"
+                className="text-lg font-display text-text bg-transparent border-none flex-1 min-w-0"
+                placeholder={t('core.notes.note_title_placeholder')}
               />
             )}
             <div className="flex items-center gap-2 flex-shrink-0">
@@ -281,7 +332,7 @@ export function NoteEditorModal({
                     }}
                     className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-accent/15 text-accent hover:bg-accent/25 transition-colors"
                   >
-                    Done
+                    {t('common.done')}
                   </button>
                 ) : (
                   <button
@@ -292,7 +343,7 @@ export function NoteEditorModal({
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg text-text-secondary hover:text-text hover:bg-surface-2 transition-colors"
                   >
                     <Edit3 size={13} />
-                    <span>Edit</span>
+                    <span>{t('common.edit')}</span>
                   </button>
                 )
               )}
@@ -301,7 +352,7 @@ export function NoteEditorModal({
                   {note?.folder !== 'Journal' && (
                     <button
                       onClick={() => setShowShareModal(true)}
-                      title="Send to a friend"
+                      title={t('core.notes.send_to_friend')} aria-label={t('core.notes.send_to_friend')}
                       className="text-text-muted hover:text-accent p-1.5 rounded-lg hover:bg-surface-2 transition-colors"
                     >
                       <Send size={16} />
@@ -310,34 +361,44 @@ export function NoteEditorModal({
                   {note?.id && (
                     <button
                       onClick={() => setShowHistoryModal(true)}
-                      title="Version history"
+                      title={t('core.notes.version_history')} aria-label={t('core.notes.version_history')}
                       className="text-text-muted hover:text-text p-1.5 rounded-lg hover:bg-surface-2 transition-colors"
                     >
                       <History size={17} />
                     </button>
                   )}
-                  <button onClick={() => setFullscreen(!fullscreen)} className="text-text-muted hover:text-text hidden sm:block p-1.5">
+                  <button type="button" aria-pressed={fullscreen} aria-label={fullscreen ? t('core.notes.exit_fullscreen') : t('core.notes.fullscreen')} onClick={() => setFullscreen(!fullscreen)} className="text-text-muted hover:text-text hidden sm:flex min-h-11 min-w-11 items-center justify-center p-1.5 focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
                     {fullscreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
                   </button>
                 </>
               )}
-              <button onClick={handleClose} className="text-text-muted hover:text-text p-1.5">
+              <button type="button" aria-label={t('common.close')} onClick={handleClose} className="text-text-muted hover:text-text p-1.5 min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
                 <X size={20} />
               </button>
             </div>
           </div>
+
+          {hasRemoteConflict && !isLocked && (
+            <div className="flex-shrink-0 px-4 py-2 text-xs bg-accent/10 text-accent border-b border-border">
+              This note changed elsewhere while you were editing. Your draft is
+              kept; saving will preserve both versions.
+            </div>
+          )}
 
           {isLocked ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8 text-center">
               <div className="w-14 h-14 rounded-2xl bg-surface-2 border border-border flex items-center justify-center">
                 <Lock size={22} className="text-text-muted" />
               </div>
-              <p className="text-sm text-text-secondary">This note is protected with a PIN.</p>
+              <div className="space-y-1">
+              <p className="text-sm text-text-secondary">{t('core.notes.protected_pin')}</p>
+              <p className="text-xs text-text-muted max-w-sm">{t('core.notes.pin_casual_notice')}</p>
+            </div>
               <button
                 onClick={() => setShowUnlockModal(true)}
                 className="px-5 py-2.5 bg-accent text-bg text-sm font-semibold rounded-xl hover:bg-accent-dim transition-colors"
               >
-                Enter PIN
+                {t('core.notes.enter_pin')}
               </button>
             </div>
           ) : (
@@ -354,7 +415,7 @@ export function NoteEditorModal({
               {taskFeedback && (
                 <div className="absolute top-full right-3 mt-2 z-10 flex items-center gap-2 px-3 py-2 bg-surface border border-accent/30 rounded-lg shadow-lg text-xs text-text animate-in fade-in slide-in-from-top-1 duration-150">
                   <ListTodo size={12} className="text-accent flex-shrink-0" />
-                  <span className="truncate max-w-[200px]">Added “{taskFeedback}” to Tasks</span>
+                  <span role="status" className="truncate max-w-[200px]">{t('core.notes.added_to_tasks', { title: taskFeedback })}</span>
                 </div>
               )}
             </div>
@@ -373,8 +434,8 @@ export function NoteEditorModal({
                   onSelect={checkSelection}
                   onMouseUp={checkSelection}
                   onKeyUp={checkSelection}
-                  placeholder="Start writing… Markdown supported. Type [[ to link a note."
-                  className="flex-1 w-full bg-transparent p-6 text-text resize-none focus:outline-none font-body leading-relaxed"
+                  placeholder={t('core.notes.body_placeholder')}
+                  className="flex-1 w-full bg-transparent p-6 text-text resize-none font-body leading-relaxed"
                 />
                 <NoteLinkAutocomplete
                   textareaRef={textareaRef}
@@ -402,7 +463,7 @@ export function NoteEditorModal({
                       onBodyChange={b => { setBody(b); handleSave(b) }}
                     />
                   ) : (
-                    <p className="text-text-muted italic select-none">Nothing written yet. Tap to start writing…</p>
+                    <p className="text-text-muted italic select-none">{t('core.notes.empty_tap')}</p>
                   )}
                 </article>
               </div>
@@ -413,8 +474,8 @@ export function NoteEditorModal({
           <div className="flex-shrink-0 border-t border-border px-4 py-2 bg-surface">
             <div className="flex items-center gap-3">
               {/* Word count */}
-              <span className="text-[11px] text-text-muted flex-shrink-0 tabular-nums">
-                {wordCount} {wordCount === 1 ? 'word' : 'words'} · {readTime} min read
+              <span className="text-xs text-text-muted flex-shrink-0 tabular-nums">
+                {t('core.notes.word_read_time', { words: t('core.common.word_count', { count: wordCount }), readTime: t('core.common.min_read', { count: readTime }) })}
               </span>
               <div className="w-px h-3 bg-border flex-shrink-0" />
               {/* Tags */}
@@ -422,7 +483,7 @@ export function NoteEditorModal({
                 {tags.map(tag => (
                   <span key={tag} className="flex items-center gap-1 px-2 py-0.5 bg-accent/10 text-accent text-xs rounded-full font-medium">
                     #{tag}
-                    <button onClick={() => removeTag(tag)} className="text-accent/60 hover:text-danger transition-colors ml-0.5">
+                    <button type="button" aria-label={t('core.notes.remove_tag', { tag })} onClick={() => removeTag(tag)} className="text-accent/60 hover:text-danger transition-colors ml-0.5 min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-full">
                       <X size={10} />
                     </button>
                   </span>
@@ -433,11 +494,11 @@ export function NoteEditorModal({
                     value={tagInput}
                     onChange={e => setTagInput(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag() } }}
-                    placeholder="Add tag…"
-                    className="flex-1 bg-transparent text-xs text-text placeholder-text-muted focus:outline-none min-w-[60px]"
+                    placeholder={t('core.notes.add_tag_placeholder')}
+                    className="flex-1 bg-transparent text-xs text-text placeholder-text-muted min-w-[60px]"
                   />
                   {tagInput.trim() && (
-                    <button onClick={addTag} className="text-accent hover:text-accent-dim flex-shrink-0">
+                    <button type="button" aria-label={t('core.notes.add_tag')} onClick={addTag} className="text-accent hover:text-accent-dim flex-shrink-0 min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg">
                       <Plus size={14} />
                     </button>
                   )}
@@ -455,7 +516,7 @@ export function NoteEditorModal({
       <>
         <NotePinUnlockModal
           open={showUnlockModal}
-          noteTitle={note.title || 'Untitled'}
+          noteTitle={note.title || t('core.common.untitled')}
           pinHash={note.pin_hash || ''}
           onUnlocked={() => {
             setShowUnlockModal(false)
@@ -466,9 +527,9 @@ export function NoteEditorModal({
           onClose={() => setShowUnlockModal(false)}
         />
         <NoteVersionHistoryModal
-          open={showHistoryModal}
+          open={showHistoryModal && !isLocked}
           noteId={note.id}
-          noteTitle={note.title || 'Untitled'}
+          noteTitle={note.title || t('core.common.untitled')}
           onClose={() => setShowHistoryModal(false)}
           onRestore={(ver) => {
             setTitle(ver.title)
@@ -489,38 +550,38 @@ export function NoteEditorModal({
         >
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
-            <Dialog.Title className="text-base font-medium text-text">Create Task from Note</Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text"><X size={18} /></Dialog.Close>
+            <Dialog.Title className="text-base font-medium text-text">{t('core.notes.create_task_from_note')}</Dialog.Title>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text min-h-11 min-w-11 flex items-center justify-center focus-visible:outline-2 focus-visible:outline-accent rounded-lg"><X size={18} /></Dialog.Close>
           </div>
 
           <div className="space-y-4">
             {/* No selection info tip */}
             {!hasSelection && (
               <div className="text-xs bg-accent/5 border border-accent/10 rounded-xl p-3 text-text-secondary leading-relaxed">
-                💡 <strong>Tip:</strong> Select any text in the editor before clicking the task icon to automatically use that text as the task title.
+                💡 {t('core.notes.task_tip')}
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-text-muted mb-2 uppercase tracking-wider">
-                Task Title
+              <label htmlFor={`${uid}-task-title`} className="block text-xs font-semibold text-text-muted mb-2 uppercase tracking-wider">
+                {t('core.recurrence.task_title')}
               </label>
-              <input
+              <input id={`${uid}-task-title`}
                 type="text"
                 value={taskTitleVal}
                 onChange={e => setTaskTitleVal(e.target.value)}
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent focus:outline-none"
-                placeholder="Task title..."
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text focus:border-accent"
+                placeholder={t('core.notes.task_title_placeholder')}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-text-muted mb-2 uppercase tracking-wider">
-                Task Date
-              </label>
-              <div className="space-y-2">
-                <label className="flex items-center gap-3 p-3 bg-surface-2 hover:bg-surface-3 border border-border rounded-xl cursor-pointer transition-colors text-xs font-medium text-text">
-                  <input
+              <span id={`${uid}-task-date`} className="block text-xs font-semibold text-text-muted mb-2 uppercase tracking-wider">
+                {t('core.notes.task_date')}
+              </span>
+              <div role="group" aria-labelledby={`${uid}-task-date`} className="space-y-2">
+                <label htmlFor={`${uid}-task-date-today`} className="flex items-center gap-3 p-3 bg-surface-2 hover:bg-surface-3 border border-border rounded-xl cursor-pointer transition-colors text-xs font-medium text-text">
+                  <input id={`${uid}-task-date-today`}
                     type="radio"
                     name="taskDateOption"
                     checked={taskDateOption === 'today'}
@@ -528,14 +589,14 @@ export function NoteEditorModal({
                     className="text-accent focus:ring-accent"
                   />
                   <div>
-                    <p>Today</p>
-                    <p className="text-[10px] text-text-muted mt-0.5">{today}</p>
+                    <p>{t('common.today')}</p>
+                    <p className="text-xs text-text-muted mt-0.5">{formatDate(new Date(today + 'T12:00:00'), { dateStyle: 'medium' })}</p>
                   </div>
                 </label>
 
                 {note.date && note.date !== today && (
-                  <label className="flex items-center gap-3 p-3 bg-surface-2 hover:bg-surface-3 border border-border rounded-xl cursor-pointer transition-colors text-xs font-medium text-text">
-                    <input
+                  <label htmlFor={`${uid}-task-date-note`} className="flex items-center gap-3 p-3 bg-surface-2 hover:bg-surface-3 border border-border rounded-xl cursor-pointer transition-colors text-xs font-medium text-text">
+                    <input id={`${uid}-task-date-note`}
                       type="radio"
                       name="taskDateOption"
                       checked={taskDateOption === 'note'}
@@ -543,52 +604,52 @@ export function NoteEditorModal({
                       className="text-accent focus:ring-accent"
                     />
                     <div>
-                      <p>Use Note Date</p>
-                      <p className="text-[10px] text-text-muted mt-0.5">{note.date}</p>
+                      <p>{t('core.notes.use_note_date')}</p>
+                      <p className="text-xs text-text-muted mt-0.5">{formatDate(new Date(note.date + 'T12:00:00'), { dateStyle: 'medium' })}</p>
                     </div>
                   </label>
                 )}
 
                 <div className="flex flex-col gap-2 p-3 bg-surface-2 border border-border rounded-xl">
-                  <label className="flex items-center gap-3 cursor-pointer text-xs font-medium text-text">
-                    <input
+                  <label htmlFor={`${uid}-task-date-custom`} className="flex items-center gap-3 cursor-pointer text-xs font-medium text-text">
+                    <input id={`${uid}-task-date-custom`}
                       type="radio"
                       name="taskDateOption"
                       checked={taskDateOption === 'custom'}
                       onChange={() => setTaskDateOption('custom')}
                       className="text-accent focus:ring-accent"
                     />
-                    <span>Custom Date</span>
+                    <span>{t('core.notes.custom_date')}</span>
                   </label>
                   {taskDateOption === 'custom' && (
                     <input
                       type="date"
                       value={customDateVal}
                       onChange={e => setCustomDateVal(e.target.value)}
-                      className="selectable mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-xs text-text focus:border-accent focus:outline-none"
+                      className="selectable mt-1 w-full bg-surface border border-border rounded-lg px-3 py-2 text-xs text-text focus:border-accent"
                     />
                   )}
                 </div>
               </div>
             </div>
 
-            <button
+            <button aria-label={t('core.inbox.create_task')}
               type="button"
               onClick={handleSubmitTask}
               className="w-full py-3 bg-accent text-bg font-semibold rounded-xl hover:bg-accent-dim transition-colors"
             >
-              Create Task
+              {t('core.inbox.create_task')}
             </button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
 
-    {showShareModal && note && (
+    {showShareModal && note && !isLocked && (
       <ShareWithFriendModal
         open={showShareModal}
         attachment={createNoteAttachment(note)}
-        attachmentTitle={note.title || 'Untitled Note'}
+        attachmentTitle={note.title || t('core.notes.untitled_note')}
         onClose={() => setShowShareModal(false)}
       />
     )}

@@ -1,10 +1,11 @@
 import { useMemo } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
+import { useQuery } from '@tanstack/react-query'
 import { format, subDays } from 'date-fns'
-import { useDb } from '../db/DbContext'
+import { useAuth } from './useAuth'
 import { useAppStore } from '../store/useAppStore'
 import { getUserLocalDate } from '../lib/dateUtils'
-import type { DailyRecord } from '../db/schema'
+import { selectRows } from '../lib/online'
+import type { DailyRecord } from '../types/models'
 
 export interface DailyLogStreakStats {
   currentStreak: number
@@ -17,15 +18,15 @@ export interface DailyLogStreakStats {
 }
 
 export function useDailyLogStreak(): DailyLogStreakStats {
-  const db = useDb()
+  const { user } = useAuth()
   const { timezone } = useAppStore()
 
-  // Reactively fetch active records from local Dexie database
-  const rawRecords = useLiveQuery(() => db.daily_records.toArray()) || []
-  const records = useMemo(
-    () => rawRecords.filter(r => !(r as { deleted_at?: string | null }).deleted_at),
-    [rawRecords]
-  )
+  const { data: records = [] } = useQuery({
+    queryKey: ['daily_records', 'all', user?.id ?? ''],
+    enabled: !!user,
+    staleTime: 30_000,
+    queryFn: async () => selectRows<DailyRecord>('daily_records', user!.id),
+  })
 
   return useMemo(() => {
     const todayStr = getUserLocalDate(timezone)

@@ -1,5 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { FolderPlus, KeyRound, X, ChevronRight } from 'lucide-react'
+import { useTranslation } from '../../i18n'
 
 export interface ProjectActionSheetProps {
   isOpen: boolean
@@ -18,6 +19,7 @@ export function ProjectActionSheet({
   onCreateProject,
   onJoinWithCode,
 }: ProjectActionSheetProps) {
+  const { t } = useTranslation()
   return (
     <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
@@ -33,16 +35,16 @@ export function ProjectActionSheet({
           <div className="flex items-center justify-between mb-4">
             <div>
               <Dialog.Title className="text-base font-semibold text-text">
-                Projects
+                {t('domains.projects.title')}
               </Dialog.Title>
               <Dialog.Description className="text-xs text-text-muted mt-0.5">
-                Create a new project or join an existing shared project
+                {t('domains.projects.actionSubtitle')}
               </Dialog.Description>
             </div>
             <Dialog.Close
               onClick={onClose}
               className="p-2 rounded-full hover:bg-surface-2 text-text-muted hover:text-text transition-colors"
-              aria-label="Close"
+              aria-label={t('common.close')}
             >
               <X size={16} />
             </Dialog.Close>
@@ -64,10 +66,10 @@ export function ProjectActionSheet({
                 </div>
                 <div>
                   <div className="text-sm font-semibold text-text group-hover:text-accent transition-colors">
-                    Create project
+                    {t('domains.projects.createProjectAction')}
                   </div>
                   <div className="text-xs text-text-muted mt-0.5">
-                    Start a new workspace for tasks and goals
+                    {t('domains.projects.createProjectHint')}
                   </div>
                 </div>
               </div>
@@ -88,10 +90,10 @@ export function ProjectActionSheet({
                 </div>
                 <div>
                   <div className="text-sm font-semibold text-text group-hover:text-accent transition-colors">
-                    Join with code
+                    {t('domains.projects.joinWithCode')}
                   </div>
                   <div className="text-xs text-text-muted mt-0.5">
-                    Enter an invite code to join a shared project
+                    {t('domains.projects.joinHint')}
                   </div>
                 </div>
               </div>

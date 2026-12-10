@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Check, ChevronDown, X } from 'lucide-react'
 import { useState } from 'react'
 import clsx from 'clsx'
+import { useTranslation } from '../i18n'
 
 interface SheetSelectOption {
   value: string
@@ -18,23 +19,30 @@ interface SheetSelectProps {
   className?: string
   /** Capitalizes option labels in the trigger + list (matches the old <select> styling) */
   capitalize?: boolean
+  /** id for the trigger button, so a visible label element can name it via htmlFor */
+  id?: string
 }
 
 /**
  * A styled stand-in for a native <select>, matching the app's bottom-sheet-on-mobile /
  * centered-dialog-on-desktop pattern instead of handing off to the OS picker UI.
  */
-export function SheetSelect({ value, onChange, options, label, placeholder, className, capitalize }: SheetSelectProps) {
+export function SheetSelect({ value, onChange, options, label, placeholder, className, capitalize, id }: SheetSelectProps) {
   const [open, setOpen] = useState(false)
+  const { t } = useTranslation()
   const selected = options.find(o => o.value === value)
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
         <button
+          id={id}
           type="button"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={selected ? `${label} — ${selected.label}` : label}
           className={clsx(
-            'w-full flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-xl px-4 py-3 text-left text-text focus:border-accent focus:outline-none transition-colors hover:border-text-muted',
+            'w-full flex items-center justify-between gap-2 bg-surface-2 border border-border rounded-xl px-4 py-3 min-h-[44px] text-left text-text focus:border-accent transition-colors hover:border-text-muted',
             capitalize && 'capitalize',
             className
           )}
@@ -56,19 +64,21 @@ export function SheetSelect({ value, onChange, options, label, placeholder, clas
 
           <div className="flex items-center justify-between mb-3">
             <Dialog.Title className="text-sm font-semibold text-text">{label}</Dialog.Title>
-            <Dialog.Close className="text-text-muted hover:text-text transition-colors"><X size={16} /></Dialog.Close>
+            <Dialog.Close aria-label={t('common.close')} className="text-text-muted hover:text-text transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center -m-2"><X size={16} /></Dialog.Close>
           </div>
 
-          <div className="space-y-0.5">
+          <div className="space-y-0.5" role="listbox" aria-label={label}>
             {options.map(o => {
               const isSelected = o.value === value
               return (
                 <button
                   key={o.value}
                   type="button"
+                  role="option"
+                  aria-selected={isSelected}
                   onClick={() => { onChange(o.value); setOpen(false) }}
                   className={clsx(
-                    'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm text-left transition-colors',
+                    'w-full flex items-center justify-between gap-2 px-3 py-2 min-h-[44px] rounded-lg text-sm text-left transition-colors',
                     capitalize && 'capitalize',
                     isSelected ? 'bg-accent/10 text-accent font-medium' : 'text-text hover:bg-surface-2'
                   )}

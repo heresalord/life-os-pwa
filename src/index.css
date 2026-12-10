@@ -75,7 +75,7 @@
   --theme-muted:          #3a3a3a;
   --theme-text:           #f0ede8;
   --theme-text-secondary: #8a8580;
-  --theme-text-muted:     #5a5550;
+  --theme-text-muted:     #a39a92;
   --theme-accent:         #c8b89a;
   --theme-accent-dim:     #8a7a65;
   --theme-accent-glow:    #c8b89a26;
@@ -106,14 +106,14 @@
   --theme-muted:          #d4d0c8;
   --theme-text:           #1a1918;
   --theme-text-secondary: #5c5854;
-  --theme-text-muted:     #827e78;
-  --theme-accent:         #b09a75;
-  --theme-accent-dim:     #8c7653;
+  --theme-text-muted:     #5f5a55;
+  --theme-accent:         #7a5f36;
+  --theme-accent-dim:     #6f5738;
   --theme-accent-glow:    #b09a7526;
-  --theme-success:        #4f8056;
-  --theme-warning:        #c09e51;
-  --theme-danger:         #a85454;
-  --theme-info:           #4f6d99;
+  --theme-success:        #35663e;
+  --theme-warning:        #7a5a12;
+  --theme-danger:         #8f3535;
+  --theme-info:           #385a86;
   --theme-timetravel:     #b59414;
   --theme-bg-translucent: rgba(252, 251, 250, 0.85);
 
@@ -134,7 +134,7 @@
   --theme-muted:          #3d3d3d;
   --theme-text:           #ffffff;
   --theme-text-secondary: #9a9a9a;
-  --theme-text-muted:     #606060;
+  --theme-text-muted:     #a8a8a8;
   --theme-accent:         #c8b89a;
   --theme-accent-dim:     #8a7a65;
   --theme-accent-glow:    #c8b89a20;
@@ -160,12 +160,12 @@
   --theme-muted:          #c8bfaf;
   --theme-text:           #1e1a15;
   --theme-text-secondary: #5a4f44;
-  --theme-text-muted:     #8a7c70;
+  --theme-text-muted:     #66584c;
   --theme-accent:         #6B5344;
   --theme-accent-dim:     #4e3c31;
   --theme-accent-glow:    #6B534426;
   --theme-success:        #4a7a54;
-  --theme-warning:        #a87d3a;
+  --theme-warning:        #75520f;
   --theme-danger:         #9e4040;
   --theme-info:           #4a6a96;
   --theme-timetravel:     #967820;
@@ -186,7 +186,7 @@
   --theme-muted:          #3a5278;
   --theme-text:           #e8f0fe;
   --theme-text-secondary: #8ba8d4;
-  --theme-text-muted:     #5a7aaa;
+  --theme-text-muted:     #a9c2e4;
   --theme-accent:         #94c5f8;
   --theme-accent-dim:     #5a95d8;
   --theme-accent-glow:    #94c5f826;
@@ -222,9 +222,6 @@ body {
   min-height: 100dvh;
   background-color: var(--theme-bg);
   overscroll-behavior: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
 }
 
 /* Remove tap highlight on mobile */
@@ -444,4 +441,25 @@ p, h1, h2, h3, h4, h5, h6, li, td, th, span.selectable-text {
 .collapsible-header-container {
   background-color: transparent;
   transition: opacity 150ms ease;
+}
+
+
+/* Accessibility foundations */
+.touch-target { min-width: 44px; min-height: 44px; }
+:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+  button:active, a:active, .press-row:active { transform: none; }
+}
+@media (max-width: 480px) {
+  .french-safe-wrap { overflow-wrap: anywhere; hyphens: auto; }
 }

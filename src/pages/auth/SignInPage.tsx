@@ -16,6 +16,7 @@ import {
   ArrowLeft,
 } from 'lucide-react'
 import { haptic } from '../../lib/haptic'
+import { useTranslation } from '../../i18n'
 
 type AuthView = 'signin' | 'magic' | 'recovery'
 
@@ -34,6 +35,23 @@ export function SignInPage() {
     type: '',
   })
   const navigate = useNavigate()
+  const { t } = useTranslation()
+  // Map raw server/auth errors to localized copy; never surface server text.
+  const localizeAuthError = (raw: string | undefined): string => {
+    const message = (raw ?? '').toLowerCase()
+    if (/invalid login credentials|invalid email or password/.test(message)) return t('shell.errors.invalid_credentials')
+    if (/email not confirmed|not confirmed/.test(message)) return t('shell.errors.email_not_confirmed')
+    if (/already registered|already exists|user already/.test(message)) return t('shell.errors.user_exists')
+    if (/invalid email|unable to validate email|email address.*invalid/.test(message)) return t('shell.errors.invalid_email')
+    if (/same password|different from/.test(message)) return t('shell.errors.same_password')
+    const minMatch = message.match(/at least (\d+) characters/)
+    if (/password/.test(message) && minMatch) return t('shell.errors.weak_password', { count: Number(minMatch[1]) })
+    if (/rate limit|too many requests|over.*limit/.test(message)) return t('shell.errors.rate_limited')
+    if (/fetch|network|connection/.test(message)) return t('shell.errors.network')
+    if (/session|jwt|token.*expired/.test(message)) return t('shell.errors.session_expired')
+    return t('shell.errors.generic')
+  }
+
 
   const clearMsg = () => setMsg({ text: '', type: '' })
 
@@ -45,7 +63,7 @@ export function SignInPage() {
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) {
       haptic('error')
-      setMsg({ text: error.message, type: 'error' })
+      setMsg({ text: localizeAuthError(error.message), type: 'error' })
     } else {
       haptic('success')
       navigate('/')
@@ -61,10 +79,10 @@ export function SignInPage() {
     const { error } = await supabase.auth.signInWithOtp({ email })
     if (error) {
       haptic('error')
-      setMsg({ text: error.message, type: 'error' })
+      setMsg({ text: localizeAuthError(error.message), type: 'error' })
     } else {
       haptic('success')
-      setMsg({ text: 'Check your email for your secure magic link!', type: 'success' })
+      setMsg({ text: t('shell.auth.magic_sent'), type: 'success' })
     }
     setLoading(false)
   }
@@ -79,16 +97,16 @@ export function SignInPage() {
     if (words.length !== 12) {
       haptic('error')
       setMsg({
-        text: `Please enter all 12 words of your recovery phrase (currently ${words.length}).`,
+        text: t('shell.auth.recovery_words_required', { count: words.length }),
         type: 'error',
       })
       setLoading(false)
       return
     }
 
-    if (recoveryNewPassword.length < 8) {
+    if (recoveryNewPassword.length < 12) {
       haptic('error')
-      setMsg({ text: 'New password must be at least 8 characters.', type: 'error' })
+      setMsg({ text: t('shell.auth.new_password_min', { count: 12 }), type: 'error' })
       setLoading(false)
       return
     }
@@ -104,20 +122,25 @@ export function SignInPage() {
       })
 
       if (fnErr || !data?.ok) {
-        let errMessage = 'Invalid email or recovery phrase.'
+        let serverError = ''
         if (data?.error && typeof data.error === 'string') {
-          errMessage = data.error
+          serverError = data.error
         } else if (fnErr) {
           try {
             const ctx = (fnErr as { context?: Response }).context
             if (ctx && typeof ctx.json === 'function') {
               const body = await ctx.json()
-              if (body?.error) errMessage = body.error
+              if (body?.error) serverError = String(body.error)
             }
           } catch {
             // fallback to generic message
           }
         }
+        const errMessage = /invalid|not found|mismatch/i.test(serverError)
+          ? t('shell.auth.invalid_recovery')
+          : serverError
+            ? localizeAuthError(serverError)
+            : t('shell.auth.invalid_recovery')
         haptic('error')
         setMsg({ text: errMessage, type: 'error' })
         return
@@ -136,14 +159,14 @@ export function SignInPage() {
 
       haptic('success')
       setMsg({
-        text: 'Password updated! Please sign in with your new password.',
+        text: t('shell.auth.password_updated_sign_in'),
         type: 'success',
       })
       setView('signin')
     } catch {
       haptic('error')
       setMsg({
-        text: 'Recovery failed. Please check your connection, phrase, and try again.',
+        text: t('shell.auth.recovery_failed'),
         type: 'error',
       })
     } finally {
@@ -159,6 +182,7 @@ export function SignInPage() {
   const MessageBanner = () =>
     msg.text ? (
       <div
+        role={msg.type === 'error' ? 'alert' : 'status'}
         className={`p-3.5 rounded-2xl mb-5 text-xs sm:text-sm flex items-start gap-2.5 transition-all duration-200 ${
           msg.type === 'error'
             ? 'bg-danger/10 border border-danger/25 text-danger font-medium'
@@ -179,21 +203,21 @@ export function SignInPage() {
   // ─────────────────────────────────────────────────────────────────────────
   if (view === 'magic') {
     return (
-      <AuthLayout title="Magic Link" subtitle="Sign in without a password">
+      <AuthLayout title={t('shell.auth.magic_title')} subtitle={t('shell.auth.magic_subtitle')}>
         <button
           type="button"
           onClick={() => { haptic('light'); setView('signin'); clearMsg() }}
-          className="flex items-center gap-1.5 text-xs font-semibold text-text-muted hover:text-text mb-5 transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 text-xs font-semibold text-text-muted hover:text-text mb-5 transition-colors cursor-pointer min-h-[44px] pr-2 -mt-2"
         >
-          <ArrowLeft size={14} /> Back to sign in
+          <ArrowLeft size={14} aria-hidden="true" /> {t('shell.auth.back_to_sign_in')}
         </button>
 
         <MessageBanner />
 
-        <form onSubmit={handleMagicLink} className="space-y-4">
+        <form onSubmit={handleMagicLink} className="space-y-3.5">
           <div className="bg-surface-2/70 border border-border/70 rounded-2xl p-3.5 text-xs text-text-secondary leading-relaxed flex items-start gap-2.5">
             <Sparkles size={16} className="text-accent shrink-0 mt-0.5" />
-            <span>We'll email you a secure one-click sign-in link. No password required.</span>
+            <span>{t('shell.auth.magic_body')}</span>
           </div>
 
           <div>
@@ -201,7 +225,7 @@ export function SignInPage() {
               htmlFor="magic-email"
               className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary mb-1.5"
             >
-              <Mail size={13} className="text-text-muted" /> Email Address
+              <Mail size={13} className="text-text-muted" aria-hidden="true" /> {t('shell.auth.email')}
             </label>
             <input
               id="magic-email"
@@ -211,7 +235,7 @@ export function SignInPage() {
               placeholder="name@example.com"
               value={email}
               onChange={e => setEmail(e.target.value)}
-              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-4 py-3 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150"
+              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 h-11 text-[15px] text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-150"
             />
           </div>
 
@@ -219,31 +243,31 @@ export function SignInPage() {
             type="submit"
             id="magic-submit"
             disabled={loading || !email}
-            className="w-full h-11 sm:h-12 bg-accent text-bg font-semibold rounded-xl text-sm shadow-sm hover:bg-accent-dim active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full h-11 bg-accent text-bg font-semibold rounded-xl text-sm shadow-sm hover:bg-accent-dim active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
           >
             {loading ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                <span>Sending link…</span>
+                <span>{t('shell.auth.sending_link')}</span>
               </>
             ) : (
               <>
                 <Sparkles size={15} />
-                <span>Send Magic Link</span>
+                <span>{t('shell.auth.send_magic')}</span>
               </>
             )}
           </button>
         </form>
 
-        <div className="mt-8 pt-4 border-t border-border/50 text-center">
+        <div className="mt-5 pt-3.5 border-t border-border/50 text-center">
           <p className="text-xs text-text-secondary">
-            Don't have an account?{' '}
+            {t('shell.auth.no_account')}{' '}
             <Link
               to="/signup"
               onClick={() => haptic('light')}
               className="font-semibold text-accent hover:text-accent-dim transition-colors hover:underline cursor-pointer"
             >
-              Create account
+              {t('shell.auth.create_account')}
             </Link>
           </p>
         </div>
@@ -256,24 +280,23 @@ export function SignInPage() {
   // ─────────────────────────────────────────────────────────────────────────
   if (view === 'recovery') {
     return (
-      <AuthLayout title="Account Recovery" subtitle="Use your 12-word key to reset access">
+      <AuthLayout title={t('shell.auth.recovery_title')} subtitle={t('shell.auth.recovery_subtitle')}>
         <button
           type="button"
           onClick={() => { haptic('light'); setView('signin'); clearMsg() }}
-          className="flex items-center gap-1.5 text-xs font-semibold text-text-muted hover:text-text mb-5 transition-colors cursor-pointer"
+          className="flex items-center gap-1.5 text-xs font-semibold text-text-muted hover:text-text mb-5 transition-colors cursor-pointer min-h-[44px] pr-2 -mt-2"
         >
-          <ArrowLeft size={14} /> Back to sign in
+          <ArrowLeft size={14} aria-hidden="true" /> {t('shell.auth.back_to_sign_in')}
         </button>
 
         <MessageBanner />
 
-        <form onSubmit={handleRecoverySignIn} className="space-y-4">
+        <form onSubmit={handleRecoverySignIn} className="space-y-3.5">
           <div className="bg-amber-500/10 border border-amber-500/25 rounded-2xl p-3.5 text-xs text-text-secondary leading-relaxed">
             <p className="flex items-center gap-1.5 font-bold text-amber-700 dark:text-amber-400 mb-1">
-              <KeyRound size={14} /> Password Recovery with Master Key
+              <KeyRound size={14} aria-hidden="true" /> {t('shell.auth.recovery_heading')}
             </p>
-            Enter your email and your 12-word recovery phrase to verify your identity and set a new
-            password — no email confirmation needed.
+            {t('shell.auth.recovery_body')}
           </div>
 
           <div>
@@ -281,7 +304,7 @@ export function SignInPage() {
               htmlFor="recovery-email"
               className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary mb-1.5"
             >
-              <Mail size={13} className="text-text-muted" /> Account Email
+              <Mail size={13} className="text-text-muted" aria-hidden="true" /> {t('shell.auth.account_email')}
             </label>
             <input
               id="recovery-email"
@@ -291,7 +314,7 @@ export function SignInPage() {
               placeholder="name@example.com"
               value={email}
               onChange={e => setEmail(e.target.value)}
-              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-4 py-2.5 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150"
+              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 h-11 text-[15px] text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-150"
             />
           </div>
 
@@ -301,16 +324,16 @@ export function SignInPage() {
                 htmlFor="recovery-phrase"
                 className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary"
               >
-                <KeyRound size={13} className="text-text-muted" /> 12-Word Recovery Phrase
+                <KeyRound size={13} className="text-text-muted" aria-hidden="true" /> {t('shell.auth.recovery_phrase')}
               </label>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
                   recoveryWordsCount === 12
                     ? 'bg-success/15 text-success'
                     : 'bg-surface-2 text-text-muted'
                 }`}
               >
-                {recoveryWordsCount}/12 words
+                {t('shell.auth.words_count', { count: recoveryWordsCount })}
               </span>
             </div>
             <textarea
@@ -320,7 +343,7 @@ export function SignInPage() {
               placeholder="word1 word2 word3 ... word12"
               value={recoveryPhrase}
               onChange={e => setRecoveryPhrase(e.target.value)}
-              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 py-2.5 text-xs text-text font-mono placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150 resize-none leading-relaxed"
+              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 py-2.5 text-xs text-text font-mono placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-150 resize-none leading-relaxed"
             />
           </div>
 
@@ -329,19 +352,19 @@ export function SignInPage() {
               htmlFor="recovery-new-password"
               className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary mb-1.5"
             >
-              <Lock size={13} className="text-text-muted" /> Set New Password
+              <Lock size={13} className="text-text-muted" aria-hidden="true" /> {t('shell.auth.set_new_password')}
             </label>
             <div className="relative">
               <input
                 id="recovery-new-password"
                 type={showRecoveryPassword ? 'text' : 'password'}
                 required
-                minLength={8}
+                minLength={12}
                 autoComplete="new-password"
-                placeholder="Min. 8 characters"
+                placeholder={t('shell.auth.min_chars', { count: 12 })}
                 value={recoveryNewPassword}
                 onChange={e => setRecoveryNewPassword(e.target.value)}
-                className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-4 py-2.5 pr-11 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150"
+                className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 h-11 pr-11 text-[15px] text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-150"
               />
               <button
                 type="button"
@@ -349,8 +372,9 @@ export function SignInPage() {
                   haptic('light')
                   setShowRecoveryPassword(v => !v)
                 }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-text-secondary rounded-lg transition-colors cursor-pointer"
-                aria-label={showRecoveryPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-1 top-1/2 -translate-y-1/2 p-1 w-10 h-10 flex items-center justify-center text-text-muted hover:text-text-secondary rounded-lg transition-colors cursor-pointer"
+                aria-label={showRecoveryPassword ? t('shell.auth.hide_password') : t('shell.auth.show_password')}
+                aria-pressed={showRecoveryPassword}
               >
                 {showRecoveryPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
@@ -360,17 +384,17 @@ export function SignInPage() {
           <button
             type="submit"
             disabled={loading || !recoveryPhrase || !email}
-            className="w-full h-11 sm:h-12 bg-accent text-bg font-semibold rounded-xl text-sm shadow-sm hover:bg-accent-dim active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full h-11 bg-accent text-bg font-semibold rounded-xl text-sm shadow-sm hover:bg-accent-dim active:scale-[0.98] transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
           >
             {loading ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                <span>Verifying phrase…</span>
+                <span>{t('shell.auth.verifying_phrase')}</span>
               </>
             ) : (
               <>
                 <Lock size={15} />
-                <span>Restore & Sign In</span>
+                <span>{t('shell.auth.restore_sign_in')}</span>
               </>
             )}
           </button>
@@ -383,16 +407,16 @@ export function SignInPage() {
   // VIEW: Default — Email + Password sign in
   // ─────────────────────────────────────────────────────────────────────────
   return (
-    <AuthLayout title="Welcome back" subtitle="Sign in to continue your journey">
+    <AuthLayout title={t('shell.auth.welcome_back')} subtitle={t('shell.auth.sign_in_subtitle')}>
       <MessageBanner />
 
-      <form onSubmit={handleEmailSignIn} className="space-y-4">
+      <form onSubmit={handleEmailSignIn} className="space-y-3.5">
         <div>
           <label
             htmlFor="signin-email"
             className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary mb-1.5"
           >
-            <Mail size={13} className="text-text-muted" /> Email Address
+            <Mail size={13} className="text-text-muted" aria-hidden="true" /> {t('shell.auth.email')}
           </label>
           <input
             id="signin-email"
@@ -402,7 +426,7 @@ export function SignInPage() {
             placeholder="name@example.com"
             value={email}
             onChange={e => setEmail(e.target.value)}
-            className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-4 py-3 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150"
+            className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 h-11 text-[15px] text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-150"
           />
         </div>
 
@@ -412,7 +436,7 @@ export function SignInPage() {
               htmlFor="signin-password"
               className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary"
             >
-              <Lock size={13} className="text-text-muted" /> Password
+              <Lock size={13} className="text-text-muted" aria-hidden="true" /> {t('shell.auth.password')}
             </label>
             <button
               type="button"
@@ -421,9 +445,9 @@ export function SignInPage() {
                 setView('recovery')
                 clearMsg()
               }}
-              className="text-xs font-semibold text-accent hover:text-accent-dim hover:underline transition-colors cursor-pointer"
+              className="text-xs font-semibold text-accent hover:text-accent-dim hover:underline transition-colors cursor-pointer h-8 px-1 -my-1"
             >
-              Forgot password?
+              {t('shell.auth.forgot_password')}
             </button>
           </div>
           <div className="relative">
@@ -435,7 +459,7 @@ export function SignInPage() {
               placeholder="••••••••"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-4 py-3 pr-11 text-sm text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all duration-150"
+              className="w-full bg-surface-2/70 border border-border/80 rounded-xl px-3.5 h-11 pr-11 text-[15px] text-text placeholder-text-muted focus:bg-surface focus:border-accent focus:ring-2 focus:ring-accent/20 transition-all duration-150"
             />
             <button
               type="button"
@@ -443,8 +467,9 @@ export function SignInPage() {
                 haptic('light')
                 setShowPassword(v => !v)
               }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-text-secondary rounded-lg transition-colors cursor-pointer"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-1 top-1/2 -translate-y-1/2 p-1 w-10 h-10 flex items-center justify-center text-text-muted hover:text-text-secondary rounded-lg transition-colors cursor-pointer"
+              aria-label={showPassword ? t('shell.auth.hide_password') : t('shell.auth.show_password')}
+              aria-pressed={showPassword}
             >
               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
@@ -455,16 +480,16 @@ export function SignInPage() {
           type="submit"
           id="signin-submit"
           disabled={loading}
-          className="w-full h-11 sm:h-12 bg-accent text-bg font-semibold rounded-xl text-sm shadow-sm hover:bg-accent-dim active:scale-[0.98] transition-all disabled:opacity-50 mt-3 flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full h-11 bg-accent text-bg font-semibold rounded-xl text-sm shadow-sm hover:bg-accent-dim active:scale-[0.98] transition-all disabled:opacity-50 mt-3 flex items-center justify-center gap-2 cursor-pointer"
         >
           {loading ? (
             <>
               <Loader2 size={16} className="animate-spin" />
-              <span>Signing in…</span>
+              <span>{t('shell.auth.signing_in')}</span>
             </>
           ) : (
             <>
-              <span>Sign In</span>
+              <span>{t('shell.auth.sign_in')}</span>
               <ArrowRight size={15} />
             </>
           )}
@@ -475,22 +500,22 @@ export function SignInPage() {
       <button
         type="button"
         onClick={() => { haptic('light'); setView('magic'); clearMsg() }}
-        className="mt-4 w-full h-10 flex items-center justify-center gap-2 rounded-xl border border-border/80 bg-surface-2/50 hover:bg-surface-2 text-xs font-semibold text-text-secondary hover:text-text transition-all cursor-pointer"
+        className="mt-3 w-full h-11 flex items-center justify-center gap-2 rounded-xl border border-border/80 bg-surface-2/50 hover:bg-surface-2 text-xs font-semibold text-text-secondary hover:text-text transition-all cursor-pointer"
       >
         <Sparkles size={13} className="text-accent" />
-        Sign in with Magic Link
+        {t('shell.auth.sign_in_magic')}
       </button>
 
       {/* Switch to Sign Up */}
-      <div className="mt-7 pt-4 border-t border-border/50 text-center">
+      <div className="mt-5 pt-3.5 border-t border-border/50 text-center">
         <p className="text-xs text-text-secondary">
-          Don't have an account yet?{' '}
+          {t('shell.auth.no_account_yet')}{' '}
           <Link
             to="/signup"
             onClick={() => haptic('light')}
             className="font-semibold text-accent hover:text-accent-dim transition-colors hover:underline cursor-pointer"
           >
-            Create account
+            {t('shell.auth.create_account')}
           </Link>
         </p>
       </div>

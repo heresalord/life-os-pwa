@@ -10,7 +10,7 @@ import { EmptyState } from '../../../components/EmptyState'
 import { TaskListSkeleton } from '../../../components/Skeleton'
 import { useTranslation } from '../../../i18n'
 import { CheckSquare } from 'lucide-react'
-import type { Task } from '../../../db/schema'
+import type { Task } from '../../../types/models'
 import { haptic } from '../../../lib/haptic'
 
 import { triggerConfetti } from '../../../components/ui/Confetti'
@@ -132,7 +132,7 @@ export function ListTab({ highlightId }: { highlightId?: string | null } = {}) {
             <section className="bg-surface-2/30 border border-border/40 rounded-2xl p-4 space-y-3 shadow-[var(--shadow-card)]">
               <h2 className="text-xs font-semibold text-text-secondary uppercase tracking-wider pl-0.5 flex items-center gap-2 mb-1">
                 {t('tasks.pending', 'Pending')}
-                <span className="px-2 py-0.5 rounded-full bg-surface-2 text-text-muted text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-surface-2 text-text-muted text-xs font-bold">
                   {pendingOrder.length}
                 </span>
               </h2>
@@ -164,7 +164,7 @@ export function ListTab({ highlightId }: { highlightId?: string | null } = {}) {
             <section className="bg-success/5 border border-success/15 rounded-2xl p-4 space-y-3 shadow-[var(--shadow-card)]">
               <h2 className="text-xs font-semibold text-success/80 uppercase tracking-wider pl-0.5 flex items-center gap-2 mb-1">
                 {t('tasks.completed', 'Completed')}
-                <span className="px-2 py-0.5 rounded-full bg-success/10 text-success text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-success/10 text-success text-xs font-bold">
                   {completed.length}
                 </span>
               </h2>
@@ -176,7 +176,7 @@ export function ListTab({ highlightId }: { highlightId?: string | null } = {}) {
             <section className="bg-surface-2/20 border border-border/20 rounded-2xl p-4 space-y-3 shadow-[var(--shadow-card)]">
               <h2 className="text-xs font-semibold text-text-muted uppercase tracking-wider pl-0.5 flex items-center gap-2 mb-1">
                 {t('tasks.skipped', 'Skipped')}
-                <span className="px-2 py-0.5 rounded-full bg-surface-2 text-text-muted text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-surface-2 text-text-muted text-xs font-bold">
                   {skipped.length}
                 </span>
               </h2>
@@ -192,13 +192,15 @@ export function ListTab({ highlightId }: { highlightId?: string | null } = {}) {
 
       {/* Undo Delete Toast notification */}
       {deletingTaskId && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center justify-between gap-4 px-4 py-3 bg-surface border border-border rounded-xl shadow-modal animate-in slide-in-from-bottom-2 duration-200">
-          <span className="text-xs text-text">Task deleted</span>
+        <div role="status" className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center justify-between gap-4 px-4 py-3 bg-surface border border-border rounded-xl shadow-modal animate-in slide-in-from-bottom-2 duration-200 max-w-[calc(100vw-2rem)]">
+          <span className="text-xs text-text">{t('core.tasks.deleted')}</span>
           <button
+            type="button"
             onClick={handleUndoDelete}
-            className="text-xs font-semibold text-accent hover:underline"
+            aria-label={t('common.undo')}
+            className="text-xs font-semibold text-accent hover:underline min-h-11 px-2 focus-visible:outline-2 focus-visible:outline-accent"
           >
-            Undo
+            {t('common.undo')}
           </button>
         </div>
       )}

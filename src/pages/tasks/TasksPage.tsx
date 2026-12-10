@@ -22,7 +22,7 @@ const VIEWS = [
 ] as const
 
 export function TasksPage() {
-  const { t } = useTranslation()
+  const { t, formatNumber, formatPercent } = useTranslation()
   const [view, setView] = useState<View>('list')
   const [searchParams, setSearchParams] = useSearchParams()
   const { setSelectedDate, selectedDate } = useAppStore()
@@ -52,15 +52,15 @@ export function TasksPage() {
   }, [])
 
   return (
-    <div className="space-y-4 lg:max-w-5xl">
-      <header className="flex items-center justify-between pb-2">
+    <div className="space-y-3 lg:max-w-5xl">
+      <header className="flex items-center justify-between">
         <div>
-          <h1 className="font-display text-2xl font-bold text-text">
+          <h1 className="font-display text-2xl leading-tight font-bold text-text tracking-tight">
             {t('tasks.title', 'Tasks')}
           </h1>
           {totalCount > 0 && (
             <p className="text-xs text-text-muted mt-0.5">
-              {completedCount} of {totalCount} done today
+              {t('core.tasks.done_today', { done: formatNumber(completedCount), total: formatNumber(totalCount) })}
             </p>
           )}
         </div>
@@ -71,33 +71,33 @@ export function TasksPage() {
               size={48}
               strokeWidth={4}
               variant={pct === 100 ? 'success' : 'accent'}
-              label={`${pct}%`}
+              label={formatPercent(pct / 100)}
             />
           )}
         </div>
       </header>
 
       {/* View switcher */}
-      <div className="grid grid-cols-3 gap-1 p-1 bg-surface-2 border border-border rounded-2xl">
+      <div role="group" aria-label={t('core.tasks.view_label')} className="grid grid-cols-3 gap-1 p-1 bg-surface-2 border border-border rounded-[18px]">
         {VIEWS.map(v => {
           const Icon = v.icon
           const isActive = view === v.id
           return (
             <button
               key={v.id}
+              type="button"
+              aria-pressed={isActive}
+              aria-label={t(v.labelKey, v.defaultLabel)}
               onClick={() => setView(v.id)}
               className={clsx(
-                'flex items-center justify-center gap-1 py-2 px-1 rounded-xl transition-all duration-200 font-medium w-full text-xs sm:text-sm',
+                'flex items-center justify-center gap-1.5 h-10 px-1 rounded-[14px] transition-all duration-200 font-medium w-full text-[13px] focus-visible:outline-2 focus-visible:outline-accent',
                 isActive
                   ? 'bg-surface text-text shadow-sm'
                   : 'text-text-muted hover:text-text-secondary'
               )}
             >
-              <Icon size={16} strokeWidth={isActive ? 2.5 : 1.75} />
-              <span className={clsx(
-                'text-xs sm:text-sm',
-                isActive ? 'inline' : 'hidden sm:inline'
-              )}>
+              <Icon size={15} strokeWidth={isActive ? 2.5 : 1.75} />
+              <span className="truncate whitespace-nowrap">
                 {t(v.labelKey, v.defaultLabel)}
               </span>
             </button>

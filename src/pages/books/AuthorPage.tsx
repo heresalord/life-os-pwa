@@ -4,6 +4,7 @@ import { ChevronLeft, BookOpen, ExternalLink, Plus, Loader, User, Calendar, Glob
 import { useBooksQuery } from '../../hooks/useBooksQuery'
 import { AddBookModal } from '../../components/books/AddBookModal'
 import clsx from 'clsx'
+import { useTranslation, foldForSearch } from '../../i18n'
 
 // ─── Open Library types ───────────────────────────────────────────────────────
 interface OLAuthorSearchResult {
@@ -76,6 +77,7 @@ function extractBio(bio: OLAuthorDetails['bio']): string | null {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 function StatusBadge({ status }: { status: string }) {
+  const { t } = useTranslation()
   const cfg: Record<string, string> = {
     'reading':   'bg-info/10 text-info border-info/20',
     'finished':  'bg-success/10 text-success border-success/20',
@@ -83,10 +85,11 @@ function StatusBadge({ status }: { status: string }) {
     'abandoned': 'bg-warning/10 text-warning border-warning/20',
   }
   const labels: Record<string, string> = {
-    'reading': 'Reading', 'finished': 'Read', 'to-read': 'To Read', 'abandoned': 'Abandoned',
+    'reading': t('domains.books.statusReading'), 'finished': t('domains.books.statusRead'),
+    'to-read': t('domains.books.statusToRead'), 'abandoned': t('domains.books.statusAbandoned'),
   }
   return (
-    <span className={clsx('text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border', cfg[status] ?? cfg['to-read'])}>
+    <span className={clsx('text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border', cfg[status] ?? cfg['to-read'])}>
       {labels[status] ?? status}
     </span>
   )
@@ -106,6 +109,7 @@ function BookCover({ coverUrl, title }: { coverUrl?: string | null; title: strin
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export function AuthorPage() {
+  const { t } = useTranslation()
   const { authorName } = useParams<{ authorName: string }>()
   const navigate = useNavigate()
   const name = decodeURIComponent(authorName ?? '')
@@ -132,7 +136,7 @@ export function AuthorPage() {
     ;(async () => {
       try {
         const result = await searchAuthor(name)
-        if (!result) { setError('Author not found'); setLoading(false); return }
+        if (!result) { setError('not-found'); setLoading(false); return }
         setAuthorResult(result)
 
         const olid = result.key.replace('/authors/', '')
@@ -143,7 +147,7 @@ export function AuthorPage() {
         setAuthorDetails(details)
         setWorks(authorWorks)
       } catch {
-        setError('Could not load author data. Check your connection.')
+        setError('load-error')
       } finally {
         setLoading(false)
       }
@@ -153,7 +157,7 @@ export function AuthorPage() {
   const myBooks = useMemo(() => {
     if (!name) return []
     const n = name.toLowerCase()
-    return allBooks.filter(b => b.author?.toLowerCase() === n)
+    return allBooks.filter(b => b.author && foldForSearch(b.author) === foldForSearch(n))
   }, [allBooks, name])
 
   const myFinished  = myBooks.filter(b => b.status === 'finished')
@@ -161,8 +165,8 @@ export function AuthorPage() {
   const myToRead    = myBooks.filter(b => b.status === 'to-read')
   const myAbandoned = myBooks.filter(b => b.status === 'abandoned')
 
-  const myTitles = useMemo(() => new Set(myBooks.map(b => b.title.toLowerCase())), [myBooks])
-  const otherWorks = works.filter(w => !myTitles.has(w.title.toLowerCase()))
+  const myTitles = useMemo(() => new Set(myBooks.map(b => foldForSearch(b.title))), [myBooks])
+  const otherWorks = works.filter(w => !myTitles.has(foldForSearch(w.title)))
 
   const olid = authorResult?.key.replace('/authors/', '') ?? null
   const photoUrl = olid ? authorPhotoUrl(olid) : null
@@ -173,7 +177,7 @@ export function AuthorPage() {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4">
         <Loader size={28} className="text-accent animate-spin" />
-        <p className="text-sm text-text-secondary">Loading author…</p>
+        <p className="text-sm text-text-secondary">{t('domains.books.loadingAuthor')}</p>
       </div>
     )
   }
@@ -182,10 +186,10 @@ export function AuthorPage() {
     return (
       <div className="space-y-4 max-w-xl mx-auto py-12 text-center">
         <User size={40} className="text-text-muted mx-auto" />
-        <p className="text-text-secondary text-sm">{error ?? 'Author not found.'}</p>
+        <p role="alert" className="text-text-secondary text-sm">{t(error === 'load-error' ? 'domains.books.authorLoadError' : 'domains.books.authorNotFound')}</p>
         <button onClick={() => navigate('/books')}
           className="px-4 py-2 bg-surface-2 border border-border text-xs rounded-xl font-medium text-text hover:text-accent transition-colors">
-          Back to Library
+          {t('domains.books.backToLibrary')}
         </button>
       </div>
     )
@@ -196,7 +200,7 @@ export function AuthorPage() {
       {/* Back */}
       <button onClick={() => navigate(-1)}
         className="flex items-center gap-1 text-xs font-semibold text-text-secondary hover:text-text transition-colors">
-        <ChevronLeft size={16} /> Back
+        <ChevronLeft size={16} /> {t('common.back')}
       </button>
 
       {/* ── Author Hero ───────────────────────────────────────────────── */}
@@ -236,7 +240,7 @@ export function AuthorPage() {
               {authorResult.work_count && (
                 <span className="flex items-center gap-1">
                   <BookOpen size={11} />
-                  {authorResult.work_count.toLocaleString()} works
+                  {t('domains.books.worksCount', { count: authorResult.work_count })}
                 </span>
               )}
               {wikiUrl && (
@@ -248,8 +252,8 @@ export function AuthorPage() {
             </div>
 
             {authorDetails?.alternate_names && authorDetails.alternate_names.length > 0 && (
-              <p className="text-[11px] text-text-muted italic">
-                Also: {authorDetails.alternate_names.slice(0, 3).join(', ')}
+              <p className="text-xs text-text-muted italic">
+                {t('domains.books.alsoKnown', { names: authorDetails.alternate_names.slice(0, 3).join(', ') })}
               </p>
             )}
           </div>
@@ -271,7 +275,7 @@ export function AuthorPage() {
         {authorResult.top_subjects && authorResult.top_subjects.length > 0 && (
           <div className="px-6 pb-5 flex flex-wrap gap-2">
             {authorResult.top_subjects.slice(0, 8).map(s => (
-              <span key={s} className="text-[10px] px-3 py-0.5 bg-accent/8 text-accent border border-accent/15 rounded-full font-medium">
+              <span key={s} className="text-xs px-3 py-0.5 bg-accent/8 text-accent border border-accent/15 rounded-full font-medium">
                 {s}
               </span>
             ))}
@@ -283,15 +287,15 @@ export function AuthorPage() {
       {myBooks.length > 0 && (
         <section className="space-y-5">
           <div className="flex items-center gap-3">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">Your Library</h2>
-            <span className="text-[10px] bg-accent/10 text-accent border border-accent/20 px-2 py-0.5 rounded-full font-semibold">
-              {myBooks.length} book{myBooks.length !== 1 ? 's' : ''}
+            <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">{t('domains.books.yourLibrary')}</h2>
+            <span className="text-xs bg-accent/10 text-accent border border-accent/20 px-2 py-0.5 rounded-full font-semibold">
+              {t('domains.books.booksCount', { count: myBooks.length })}
             </span>
           </div>
 
           {myReading.length > 0 && (
             <div className="space-y-3">
-              <p className="text-xs font-bold text-info uppercase tracking-wider pl-1">Currently Reading</p>
+              <p className="text-xs font-bold text-info uppercase tracking-wider pl-1">{t('domains.books.currentlyReading')}</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                 {myReading.map(book => (
                   <button key={book.id} onClick={() => navigate(`/books/${book.id}`)} className="text-left group space-y-2">
@@ -313,7 +317,7 @@ export function AuthorPage() {
 
           {myFinished.length > 0 && (
             <div className="space-y-3">
-              <p className="text-xs font-bold text-success uppercase tracking-wider pl-1">Read</p>
+              <p className="text-xs font-bold text-success uppercase tracking-wider pl-1">{t('domains.books.statusRead')}</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                 {myFinished.map(book => (
                   <button key={book.id} onClick={() => navigate(`/books/${book.id}`)} className="text-left group space-y-2">
@@ -322,7 +326,7 @@ export function AuthorPage() {
                       <p className="text-xs font-semibold text-text leading-snug truncate group-hover:text-accent transition-colors">{book.title}</p>
                       <div className="flex items-center gap-2">
                         <StatusBadge status="finished" />
-                        {book.rating && <span className="text-[10px] text-warning font-bold">{'★'.repeat(book.rating)}</span>}
+                        {book.rating && <span className="text-xs text-warning font-bold">{'★'.repeat(book.rating)}</span>}
                       </div>
                     </div>
                   </button>
@@ -333,7 +337,7 @@ export function AuthorPage() {
 
           {myToRead.length > 0 && (
             <div className="space-y-3">
-              <p className="text-xs font-bold text-text-muted uppercase tracking-wider pl-1">To Read</p>
+              <p className="text-xs font-bold text-text-muted uppercase tracking-wider pl-1">{t('domains.books.statusToRead')}</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                 {myToRead.map(book => (
                   <button key={book.id} onClick={() => navigate(`/books/${book.id}`)} className="text-left group space-y-2">
@@ -350,7 +354,7 @@ export function AuthorPage() {
 
           {myAbandoned.length > 0 && (
             <div className="space-y-3">
-              <p className="text-xs font-bold text-warning uppercase tracking-wider pl-1">Abandoned</p>
+              <p className="text-xs font-bold text-warning uppercase tracking-wider pl-1">{t('domains.books.statusAbandoned')}</p>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
                 {myAbandoned.map(book => (
                   <button key={book.id} onClick={() => navigate(`/books/${book.id}`)} className="text-left group space-y-2">
@@ -371,7 +375,7 @@ export function AuthorPage() {
       {otherWorks.length > 0 && (
         <section className="space-y-4">
           <h2 className="text-sm font-bold uppercase tracking-wider text-text-muted">
-            More by {authorResult.name}
+            {t('domains.books.moreBy', { author: authorResult.name })}
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
             {otherWorks.map(work => {
@@ -386,18 +390,19 @@ export function AuthorPage() {
                         setPrefilledCover(coverUrl ?? undefined)
                         setAddOpen(true)
                       }}
-                      className="absolute inset-0 flex items-end justify-center pb-2 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg"
+                      aria-label={t('domains.books.addToLibrary')}
+                      className="absolute inset-0 flex items-end justify-center pb-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity rounded-lg"
                       style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.7) 0%, transparent 60%)' }}
                     >
-                      <span className="flex items-center gap-1 bg-accent text-bg text-[10px] font-bold px-3 py-2 rounded-full shadow-lg">
-                        <Plus size={10} /> Add to Library
+                      <span className="flex items-center gap-1 bg-accent text-bg text-xs font-bold px-3 py-2 rounded-full shadow-lg">
+                        <Plus size={10} /> {t('domains.books.addToLibrary')}
                       </span>
                     </button>
                   </div>
                   <div>
                     <p className="text-xs font-semibold text-text leading-snug line-clamp-2">{work.title}</p>
                     {work.first_publish_year && (
-                      <p className="text-[10px] text-text-muted mt-0.5">{work.first_publish_year}</p>
+                      <p className="text-xs text-text-muted mt-0.5">{work.first_publish_year}</p>
                     )}
                   </div>
                 </div>
@@ -410,7 +415,7 @@ export function AuthorPage() {
       {myBooks.length === 0 && otherWorks.length === 0 && (
         <div className="text-center py-12 space-y-3">
           <BookOpen size={36} className="text-text-muted mx-auto" />
-          <p className="text-sm text-text-secondary">No books found for this author.</p>
+          <p className="text-sm text-text-secondary">{t('domains.books.noAuthorBooks')}</p>
         </div>
       )}
 

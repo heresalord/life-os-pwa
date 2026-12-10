@@ -15,18 +15,22 @@ import {
 import { useProjectsQuery } from '../../hooks/useProjectsQuery'
 import { useProjectMutations } from '../../hooks/useProjectMutations'
 import { useAuth } from '../../hooks/useAuth'
-import { useDb } from '../../db/DbContext'
+import { selectRows } from '../../lib/online'
+import type { Goal, Task } from '../../types/models'
 import { EmptyState } from '../../components/EmptyState'
 import { PageSkeleton } from '../../components/Skeleton'
 import { ProjectActionSheet } from '../../components/projects/ProjectActionSheet'
 import { CreateProjectModal, PRESET_COLORS } from '../../components/projects/CreateProjectModal'
 import { JoinProjectModal } from '../../components/projects/JoinProjectModal'
 import clsx from 'clsx'
+import { useTranslation } from '../../i18n'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 
 type ProjectFilter = 'active' | 'archived'
 
 export function ProjectsPage() {
-  const db = useDb()
+  const { t, formatPercent } = useTranslation()
+  const [deletingProject, setDeletingProject] = useState<{ id: string; name: string } | null>(null)
   const { user } = useAuth()
   const [filter, setFilter] = useState<ProjectFilter>('active')
 
@@ -41,12 +45,14 @@ export function ProjectsPage() {
   const { data: projects = [], isLoading: projectsLoading } = useProjectsQuery()
   const { updateProject, deleteProject } = useProjectMutations()
 
-  // Query all tasks and goals for offline metric calculation
+  // Query tasks and goals for project metrics
   const { data: statsData, isLoading: statsLoading } = useQuery({
     queryKey: ['projects-stats-data', user?.id],
     queryFn: async () => {
-      const tasks = await db.tasks.toArray()
-      const goals = await db.goals.toArray()
+      const [tasks, goals] = await Promise.all([
+        selectRows<Task>('tasks', user!.id),
+        selectRows<Goal>('goals', user!.id),
+      ])
       return { tasks, goals }
     },
     enabled: !!user
@@ -95,11 +101,7 @@ export function ProjectsPage() {
     })
   }
 
-  const handleDeleteProject = async (id: string) => {
-    if (window.confirm('Are you sure you want to delete this project permanently? This will unlink its tasks and goals.')) {
-      await deleteProject.mutateAsync(id)
-    }
-  }
+  const handleDeleteProject = (id: string, name: string) => setDeletingProject({ id, name })
 
   const getProjectColorCls = (colorHex: string | null) => {
     const found = PRESET_COLORS.find(c => c.hex === colorHex)
@@ -112,8 +114,8 @@ export function ProjectsPage() {
     <div className="space-y-6 lg:max-w-5xl pb-10">
       <header className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-display text-text">Projects</h1>
-          <p className="text-xs text-text-muted mt-0.5">Manage tasks and goals grouped by areas of focus</p>
+          <h1 className="text-2xl font-display text-text">{t('domains.projects.title')}</h1>
+          <p className="text-xs text-text-muted mt-0.5">{t('domains.projects.subtitle')}</p>
         </div>
 
         <div className="flex items-center gap-3">
@@ -124,19 +126,20 @@ export function ProjectsPage() {
               onClick={() => setActionSheetOpen(true)}
               className="flex items-center gap-2 px-4 py-2 bg-accent text-bg text-xs font-bold rounded-xl hover:bg-accent-dim active:scale-95 transition-all shadow-[var(--shadow-card)]"
             >
-              <Plus size={16} strokeWidth={2.5} /> New Project
+              <Plus size={16} strokeWidth={2.5} /> {t('domains.projects.newProject')}
             </button>
           </div>
 
           {/* State Filter dropdown */}
           <div className="relative group">
             <select
+              aria-label={t('domains.projects.filterLabel')}
               value={filter}
               onChange={e => setFilter(e.target.value as ProjectFilter)}
-              className="appearance-none bg-surface border border-border rounded-xl pl-4 pr-8 py-2 text-xs font-semibold text-text focus:outline-none focus:border-accent cursor-pointer transition-colors shadow-sm"
+              className="appearance-none bg-surface border border-border rounded-xl pl-4 pr-8 py-2 text-xs font-semibold text-text focus:border-accent cursor-pointer transition-colors shadow-sm"
             >
-              <option value="active">Active Projects</option>
-              <option value="archived">Archived</option>
+              <option value="active">{t('domains.projects.activeProjects')}</option>
+              <option value="archived">{t('domains.projects.archived')}</option>
             </select>
             <ChevronDown size={12} className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-text-muted" />
           </div>
@@ -168,8 +171,8 @@ export function ProjectsPage() {
       ) : filteredProjects.length === 0 ? (
         <EmptyState
           icon={<Folder size={40} />}
-          title={`No ${filter} projects`}
-          message={filter === 'active' ? "Create a project to link tasks and goals together." : "No archived projects found."}
+          title={t(filter === 'active' ? 'domains.projects.noActive' : 'domains.projects.noArchived')}
+          message={t(filter === 'active' ? 'domains.projects.noActiveHint' : 'domains.projects.noArchivedHint')}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -178,7 +181,7 @@ export function ProjectsPage() {
             const colorDef = getProjectColorCls(proj.color)
 
             // Status pill details
-            const statusLabel = stats.progress >= 70 ? 'On Track' : stats.progress >= 25 ? 'Active' : 'At Risk'
+            const statusLabel = t(stats.progress >= 70 ? 'domains.projects.statusOnTrack' : stats.progress >= 25 ? 'domains.projects.statusActive' : 'domains.projects.statusAtRisk')
             const statusColor = stats.progress >= 70 ? 'bg-success/10 text-success border-success/20'
               : stats.progress >= 25 ? 'bg-info/10 text-info border-info/20'
               : 'bg-danger/10 text-danger border-danger/20'
@@ -199,18 +202,19 @@ export function ProjectsPage() {
                     </h3>
                     <div className="flex items-center gap-2 flex-shrink-0">
                       {/* Status Pill */}
-                      <span className={clsx('text-[10px] font-bold px-2 py-0.5 rounded-full border tracking-wide uppercase', statusColor)}>
+                      <span className={clsx('text-xs font-bold px-2 py-0.5 rounded-full border tracking-wide uppercase', statusColor)}>
                         {statusLabel}
                       </span>
-                      <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                         <button
                           onClick={(e) => {
                             e.preventDefault()
                             e.stopPropagation()
                             handleToggleArchive(proj.id, proj.archived)
                           }}
-                          className="p-2 rounded-lg border border-border text-text-muted hover:text-text hover:bg-surface-2 transition-all bg-surface"
-                          title={proj.archived ? 'Unarchive Project' : 'Archive Project'}
+                          className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-lg border border-border text-text-muted hover:text-text hover:bg-surface-2 transition-all bg-surface"
+                          title={t(proj.archived ? 'domains.projects.unarchiveProject' : 'domains.projects.archiveProject')}
+                          aria-label={t(proj.archived ? 'domains.projects.unarchiveProject' : 'domains.projects.archiveProject')}
                         >
                           <Archive size={12} />
                         </button>
@@ -218,10 +222,10 @@ export function ProjectsPage() {
                           onClick={(e) => {
                             e.preventDefault()
                             e.stopPropagation()
-                            handleDeleteProject(proj.id)
+                            handleDeleteProject(proj.id, proj.name)
                           }}
-                          className="p-2 rounded-lg border border-transparent hover:border-danger/20 text-text-muted hover:text-danger hover:bg-danger/5 transition-all"
-                          title="Delete Project"
+                          className="p-2 min-w-11 min-h-11 flex items-center justify-center rounded-lg border border-transparent hover:border-danger/20 text-text-muted hover:text-danger hover:bg-danger/5 transition-all"
+                          title={t('domains.projects.deleteProject')} aria-label={t('domains.projects.deleteProject')}
                         >
                           <Trash2 size={12} />
                         </button>
@@ -238,11 +242,13 @@ export function ProjectsPage() {
 
                 {/* Progress bar */}
                 <div className="space-y-2 pt-1">
-                  <div className="flex justify-between items-center text-[10px] font-semibold tracking-wider text-text-secondary uppercase">
-                    <span>Overall Progress</span>
-                    <span className="text-text font-bold">{stats.progress}%</span>
+                  <div className="flex justify-between items-center text-xs font-semibold tracking-wider text-text-secondary uppercase">
+                    <span>{t('domains.projects.overallProgress')}</span>
+                    <span className="text-text font-bold">{formatPercent(stats.progress / 100)}</span>
                   </div>
-                  <div className="w-full bg-surface-2 rounded-full h-2 overflow-hidden border border-border/50">
+                  <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={stats.progress}
+                    aria-label={t('domains.projects.progressLabel', { name: proj.name, percent: formatPercent(stats.progress / 100) })}
+                    className="w-full bg-surface-2 rounded-full h-2 overflow-hidden border border-border/50">
                     <div
                       className="h-full rounded-full transition-all duration-500"
                       style={{
@@ -258,18 +264,18 @@ export function ProjectsPage() {
                   <div className="flex gap-4">
                     <span className="flex items-center gap-2 text-text-secondary">
                       <CheckCircle2 size={12} className={colorDef.text} />
-                      <strong>{stats.completedTasks}</strong> / {stats.totalTasks} Tasks
+                      {t('domains.projects.tasksCount', { done: stats.completedTasks, total: stats.totalTasks })}
                     </span>
                     <span className="flex items-center gap-2 text-text-secondary">
                       <Target size={12} className={colorDef.text} />
-                      <strong>{stats.completedGoals}</strong> / {stats.totalGoals} Goals
+                      {t('domains.projects.goalsCount', { done: stats.completedGoals, total: stats.totalGoals })}
                     </span>
                   </div>
                   <Link
                     to={`/projects/${proj.id}`}
                     className="flex items-center gap-1 text-xs text-accent hover:text-accent-dim font-semibold group-hover:translate-x-0.5 transition-transform"
                   >
-                    View details <ChevronRight size={13} />
+                    {t('domains.projects.viewDetails')} <ChevronRight size={13} />
                   </Link>
                 </div>
               </div>
@@ -277,6 +283,16 @@ export function ProjectsPage() {
           })}
         </div>
       )}
+      <ConfirmDialog
+        open={deletingProject !== null}
+        onOpenChange={v => { if (!v) setDeletingProject(null) }}
+        title={t('domains.projects.deleteProjectQ')}
+        description={deletingProject ? t('domains.projects.deleteProjectBody', { name: deletingProject.name }) : ''}
+        confirmLabel={t('common.delete')}
+        cancelLabel={t('common.cancel')}
+        danger
+        onConfirm={() => { if (deletingProject) deleteProject.mutate(deletingProject.id) }}
+      />
     </div>
   )
 }

@@ -92,7 +92,7 @@ export const RadialGauge: React.FC<RadialGaugeProps> = ({
       {/* Center content */}
       {label !== null && (
         <div className="absolute inset-0 flex items-center justify-center text-center">
-          <span className="text-[10px] font-semibold text-text-primary tracking-tight">
+          <span className="text-xs font-semibold text-text-primary tracking-tight">
             {label !== undefined ? label : `${Math.round(clampedPct)}%`}
           </span>
         </div>

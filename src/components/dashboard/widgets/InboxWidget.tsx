@@ -1,8 +1,16 @@
 import { useNavigate } from 'react-router-dom'
 import { Inbox, ChevronRight } from 'lucide-react'
 import { useInboxQuery } from '../../../hooks/useInboxQuery'
+import { useTranslation } from '../../../i18n'
 
 export function InboxWidget() {
+  const { t, formatRelativeTime } = useTranslation()
+  const typeLabels: Record<string, string> = {
+    task: t('daily.inbox.type_task'),
+    note: t('daily.inbox.type_note'),
+    idea: t('daily.inbox.type_idea'),
+    thought: t('daily.inbox.type_thought'),
+  }
   const navigate = useNavigate()
   const { data: inboxItems = [], isLoading } = useInboxQuery(false)
 
@@ -12,15 +20,15 @@ export function InboxWidget() {
   return (
     <div
       onClick={() => navigate('/inbox')}
-      className="bg-surface border border-border rounded-2xl p-4.5 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
+      className="bg-surface border border-border rounded-[20px] p-4 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <Inbox size={15} className="text-accent group-hover:scale-110 transition-transform" />
-          <span className="font-semibold text-text uppercase tracking-wider text-[11px]">Inbox Quick View</span>
+          <span className="font-semibold text-text uppercase tracking-wider text-xs">{t('dashboard.inbox_quick_view')}</span>
         </div>
-        <span className="text-[10px] text-text-muted">{inboxItems.length} unprocessed</span>
+        <span className="text-xs text-text-muted">{t('daily.inbox.unprocessed_count', { count: inboxItems.length })}</span>
       </div>
 
       {/* Content */}
@@ -31,8 +39,8 @@ export function InboxWidget() {
           </div>
         ) : inboxItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full py-4 text-center text-text-muted">
-            <p className="text-xs italic">Inbox is clear! ✨</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Tap to capture a thought or task</p>
+            <p className="text-xs italic">{t('dashboard.inbox_clear')}</p>
+            <p className="text-xs opacity-75 mt-0.5">{t('dashboard.inbox_tip')}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -41,10 +49,7 @@ export function InboxWidget() {
               let formattedDate = ''
               try {
                 if (item.captured_at) {
-                  formattedDate = new Date(item.captured_at).toLocaleDateString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                  })
+                  formattedDate = formatRelativeTime(item.captured_at)
                 }
               } catch { /* date formatting failed — formattedDate stays empty */ }
 
@@ -57,8 +62,8 @@ export function InboxWidget() {
                     <p className="text-xs text-text-secondary font-medium truncate group-hover/item:text-text transition-colors">
                       {item.text}
                     </p>
-                    <p className="text-[10px] text-text-muted capitalize">
-                      {item.type} {formattedDate ? `· ${formattedDate}` : ''}
+                    <p className="text-xs text-text-muted capitalize">
+                      {typeLabels[item.type] ?? item.type} {formattedDate ? `· ${formattedDate}` : ''}
                     </p>
                   </div>
                   <ChevronRight size={12} className="text-text-muted opacity-0 group-hover/item:opacity-100 group-hover/item:translate-x-0.5 transition-all" />

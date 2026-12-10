@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { Quote, ChevronRight, ChevronLeft } from 'lucide-react'
 import { useQuotesQuery } from '../../hooks/useQuotesQuery'
 import { useAppStore } from '../../store/useAppStore'
+import { useTranslation } from '../../i18n'
 
 export function QuotesWidget() {
+  const { t, formatNumber } = useTranslation()
   const { data: quotes = [] } = useQuotesQuery()
   const { quoteIntervalHours } = useAppStore()
 
@@ -23,10 +25,10 @@ export function QuotesWidget() {
     return (
       <div className="bg-surface border border-border rounded-2xl p-4 space-y-2">
         <p className="text-xs text-text-muted uppercase tracking-widest flex items-center gap-2">
-          <Quote size={11} /> Quote
+          <Quote size={11} /> {t('daily.quotes.title')}
         </p>
         <p className="text-sm text-text-muted italic leading-relaxed">
-          No quotes saved yet — tap the speech bubble on any book to save a passage.
+          {t('daily.quotes.none_yet')}
         </p>
       </div>
     )
@@ -37,23 +39,23 @@ export function QuotesWidget() {
       {/* Header */}
       <div className="flex items-center justify-between mb-3">
         <p className="text-xs text-text-muted uppercase tracking-widest flex items-center gap-2">
-          <Quote size={11} /> Quote
+          <Quote size={11} /> {t('daily.quotes.title')}
         </p>
-        <span className="text-[10px] text-text-muted bg-surface-2 px-2 py-0.5 rounded-full">
-          every {quoteIntervalHours}h
+        <span className="text-xs text-text-muted bg-surface-2 px-2 py-0.5 rounded-full">
+          {t('daily.quotes.every_hours', { count: quoteIntervalHours })}
         </span>
       </div>
 
       {/* Quote */}
       <blockquote className="text-sm text-text leading-relaxed italic mb-3">
-        "{quote.text}"
+        {t('daily.quotes.quoted', { text: quote.text })}
       </blockquote>
 
       {/* Attribution */}
       {(quote.book_title || quote.book_author) && (
         <p className="text-xs text-text-muted mb-4">
           — {quote.book_author ? `${quote.book_author}` : ''}{quote.book_author && quote.book_title ? ', ' : ''}{quote.book_title ? <em>{quote.book_title}</em> : ''}
-          {quote.page ? ` · p. ${quote.page}` : ''}
+          {quote.page ? ` · ${t('daily.quotes.page', { page: formatNumber(quote.page) })}` : ''}
         </p>
       )}
 
@@ -62,18 +64,20 @@ export function QuotesWidget() {
         <div className="flex items-center justify-between pt-3 border-t border-border/50">
           <button
             onClick={() => setOffset(o => o - 1)}
-            className="p-1 text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
-            title="Previous quote"
+            className="min-w-11 min-h-11 inline-flex items-center justify-center text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
+            title={t('daily.quotes.previous')}
+            aria-label={t('daily.quotes.previous')}
           >
             <ChevronLeft size={14} />
           </button>
-          <span className="text-[10px] text-text-muted">
-            {currentIndex + 1} / {quotes.length}
+          <span className="text-xs text-text-muted">
+            {t('daily.quotes.position', { current: formatNumber(currentIndex + 1), total: formatNumber(quotes.length) })}
           </span>
           <button
             onClick={() => setOffset(o => o + 1)}
-            className="p-1 text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
-            title="Next quote"
+            className="min-w-11 min-h-11 inline-flex items-center justify-center text-text-muted hover:text-accent transition-colors rounded-lg hover:bg-accent/10"
+            title={t('daily.quotes.next')}
+            aria-label={t('daily.quotes.next')}
           >
             <ChevronRight size={14} />
           </button>

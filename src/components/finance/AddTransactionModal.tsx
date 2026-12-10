@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useId, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Plus, X, Check } from 'lucide-react'
 import { useTransactionMutations } from '../../hooks/useTransactionMutations'
@@ -7,6 +7,7 @@ import { useWallets } from '../../hooks/useFinanceQueries'
 import { haptic } from '../../lib/haptic'
 import { SheetSelect } from '../SheetSelect'
 import clsx from 'clsx'
+import { useTranslation, parseLocalizedNumber } from '../../i18n'
 
 const DEFAULT_CATEGORIES = {
   expense: ['food', 'transport', 'housing', 'utilities', 'entertainment', 'shopping', 'health', 'other'],
@@ -26,6 +27,9 @@ export function AddTransactionModal({
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }) {
+  const { t, formatNumber } = useTranslation()
+  const uid = useId()
+  const categoryLabel = (id: string) => t(`domains.finance.categories.${id}`, id)
   const { data: settings } = useUserSettings()
   const { data: wallets = [] } = useWallets()
   const expCats = settings?.expense_categories?.length ? settings.expense_categories : DEFAULT_CATEGORIES.expense
@@ -65,7 +69,7 @@ export function AddTransactionModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    let val = parseFloat(amount)
+    let val = parseLocalizedNumber(amount)
     if (!val || val <= 0) return
 
     if (type === 'transfer') {
@@ -78,7 +82,7 @@ export function AddTransactionModal({
         amount: val,
         type: 'expense',
         category: 'transfer',
-        description: `Transfer to ${toWallet?.name || 'Account'}`,
+        description: t('domains.finance.transferTo', { name: toWallet?.name || t('domains.finance.account') }),
         date: txDate,
         time: txTime,
         wallet_id: walletId
@@ -89,13 +93,13 @@ export function AddTransactionModal({
         amount: val,
         type: 'income',
         category: 'transfer',
-        description: `Transfer from ${fromWallet?.name || 'Account'}`,
+        description: t('domains.finance.transferFrom', { name: fromWallet?.name || t('domains.finance.account') }),
         date: txDate,
         time: txTime,
         wallet_id: transferToId
       })
     } else {
-      const feeVal = parseFloat(fee) || 0
+      const feeVal = parseLocalizedNumber(fee) || 0
       if (type === 'expense') val += feeVal
       else val = Math.max(0, val - feeVal)
 
@@ -126,6 +130,7 @@ export function AddTransactionModal({
         <Dialog.Trigger asChild>
           {isFAB ? (
             <button
+              aria-label={t('domains.finance.addTransaction')}
               onClick={() => haptic('light')}
               className="w-14 h-14 rounded-full bg-accent text-bg shadow-xl flex items-center justify-center hover:bg-accent-dim transition-all duration-200 active:scale-95 border border-accent/20"
             >
@@ -136,7 +141,7 @@ export function AddTransactionModal({
               onClick={() => haptic('light')}
               className="w-full flex items-center justify-center gap-2 py-3 bg-surface-2 border border-dashed border-border rounded-2xl text-text-secondary hover:text-text hover:border-text-muted transition-all active:scale-[0.99] text-sm font-semibold shadow-xs"
             >
-              <Plus size={18} /> Add Transaction
+              <Plus size={18} /> {t('domains.finance.addTransaction')}
             </button>
           )}
         </Dialog.Trigger>
@@ -147,8 +152,9 @@ export function AddTransactionModal({
           style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
-            <Dialog.Title className="text-base font-bold text-text">New Transaction</Dialog.Title>
+            <Dialog.Title className="text-base font-bold text-text">{t('domains.finance.newTransaction')}</Dialog.Title>
             <Dialog.Close
+              aria-label={t('common.close')}
               onClick={() => haptic('light')}
               className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-surface-2 text-text-muted hover:text-text transition-colors active:scale-90"
             >
@@ -171,7 +177,7 @@ export function AddTransactionModal({
                   type === 'expense' ? 'bg-surface text-text shadow-xs' : 'text-text-muted hover:text-text-secondary'
                 )}
               >
-                Expense
+                {t('domains.finance.typeExpense')}
               </button>
               <button
                 type="button"
@@ -185,7 +191,7 @@ export function AddTransactionModal({
                   type === 'income' ? 'bg-surface text-success shadow-xs' : 'text-text-muted hover:text-text-secondary'
                 )}
               >
-                Income
+                {t('domains.finance.typeIncome')}
               </button>
               <button
                 type="button"
@@ -198,23 +204,23 @@ export function AddTransactionModal({
                   type === 'transfer' ? 'bg-surface text-accent shadow-xs' : 'text-text-muted hover:text-text-secondary'
                 )}
               >
-                Transfer
+                {t('domains.finance.typeTransfer')}
               </button>
             </div>
 
             {/* Amount / fee hero box */}
             <div className="bg-surface-2/80 border border-border/80 rounded-2xl p-4 text-center shadow-xs">
-              <label className="block text-[11px] font-bold text-text-muted uppercase tracking-wider mb-1">Amount</label>
-              <input
+              <label htmlFor={`${uid}-amount`} className="block text-xs font-bold text-text-muted uppercase tracking-wider mb-1">{t('domains.finance.amount')}</label>
+              <input id={`${uid}-amount`}
                 autoFocus
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
                 required
-                placeholder="0.00"
+                aria-label={t('domains.finance.amount')}
+                placeholder={formatNumber(0, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 value={amount}
                 onChange={e => setAmount(e.target.value)}
-                className="w-full text-center bg-transparent text-3xl font-display font-bold text-text placeholder-text-muted/50 focus:outline-none tracking-tight tabular-nums"
+                className="w-full text-center bg-transparent text-3xl font-display font-bold text-text placeholder-text-muted/50 tracking-tight tabular-nums"
               />
               {type !== 'transfer' && (
                 <div className="mt-2 pt-2 border-t border-border/40">
@@ -225,21 +231,21 @@ export function AddTransactionModal({
                         haptic('light')
                         setShowFee(true)
                       }}
-                      className="text-[11px] font-semibold text-text-muted hover:text-accent transition-colors"
+                      className="text-xs font-semibold text-text-muted hover:text-accent transition-colors"
                     >
-                      + Add fee / tax
+                      {t('domains.finance.addFee')}
                     </button>
                   ) : (
                     <div className="flex items-center justify-center gap-2">
-                      <span className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Fee:</span>
+                      <span className="text-xs font-bold text-text-muted uppercase tracking-wider">{t('domains.finance.fee')}</span>
                       <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="0.00"
+                        type="text"
+                        inputMode="decimal"
+                        aria-label={t('domains.finance.fee')}
+                        placeholder={formatNumber(0, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         value={fee}
                         onChange={e => setFee(e.target.value)}
-                        className="w-24 bg-surface border border-border rounded-lg px-2 py-1 text-xs text-center text-text focus:border-accent focus:outline-none"
+                        className="w-24 bg-surface border border-border rounded-lg px-2 py-1 text-xs text-center text-text focus:border-accent"
                       />
                       <button
                         type="button"
@@ -248,8 +254,8 @@ export function AddTransactionModal({
                           setFee('')
                           setShowFee(false)
                         }}
-                        className="text-[11px] text-text-muted hover:text-danger px-1"
-                        title="Remove fee"
+                        className="text-xs text-text-muted hover:text-danger px-1"
+                        title={t('domains.finance.removeFee')} aria-label={t('domains.finance.removeFee')}
                       >
                         ✕
                       </button>
@@ -262,21 +268,21 @@ export function AddTransactionModal({
             {/* Date + time */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">Date</label>
-                <input
+                <label htmlFor={`${uid}-date`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.common.date')}</label>
+                <input id={`${uid}-date`}
                   type="date"
                   value={txDate}
                   onChange={e => setTxDate(e.target.value)}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2.5 text-xs text-text focus:border-accent focus:outline-none"
+                  className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2.5 text-xs text-text focus:border-accent"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">Time</label>
-                <input
+                <label htmlFor={`${uid}-time`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.common.time')}</label>
+                <input id={`${uid}-time`}
                   type="time"
                   value={txTime}
                   onChange={e => setTxTime(e.target.value)}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2.5 text-xs text-text focus:border-accent focus:outline-none"
+                  className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2.5 text-xs text-text focus:border-accent"
                 />
               </div>
             </div>
@@ -284,13 +290,13 @@ export function AddTransactionModal({
             {/* Category (hidden for transfers) */}
             {type !== 'transfer' && (
               <div>
-                <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">Category</label>
-                <SheetSelect
-                  label="Category"
+                <label htmlFor={`${uid}-category`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.finance.category')}</label>
+                <SheetSelect id={`${uid}-category`}
+                  label={t('domains.finance.category')}
                   value={category}
                   onChange={setCategory}
                   capitalize
-                  options={(type === 'expense' ? expCats : incCats).map(c => ({ value: c, label: c }))}
+                  options={(type === 'expense' ? expCats : incCats).map(c => ({ value: c, label: categoryLabel(c) }))}
                 />
               </div>
             )}
@@ -299,9 +305,9 @@ export function AddTransactionModal({
             {type === 'transfer' ? (
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">From Account</label>
-                  <SheetSelect
-                    label="From Account"
+                  <label htmlFor={`${uid}-from-account`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.finance.fromAccount')}</label>
+                  <SheetSelect id={`${uid}-from-account`}
+                    label={t('domains.finance.fromAccount')}
                     value={walletId}
                     onChange={(newFrom) => {
                       setWalletId(newFrom)
@@ -314,9 +320,9 @@ export function AddTransactionModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">To Account</label>
-                  <SheetSelect
-                    label="To Account"
+                  <label htmlFor={`${uid}-to-account`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.finance.toAccount')}</label>
+                  <SheetSelect id={`${uid}-to-account`}
+                    label={t('domains.finance.toAccount')}
                     value={transferToId}
                     onChange={setTransferToId}
                     options={activeWallets.filter(w => w.id !== walletId).map(w => ({ value: w.id, label: w.name }))}
@@ -326,13 +332,13 @@ export function AddTransactionModal({
             ) : (
               activeWallets.length > 0 && (
                 <div>
-                  <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">Account</label>
-                  <SheetSelect
-                    label="Account"
+                  <label htmlFor={`${uid}-account`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.finance.account')}</label>
+                  <SheetSelect id={`${uid}-account`}
+                    label={t('domains.finance.account')}
                     value={walletId}
                     onChange={setWalletId}
-                    placeholder="No account"
-                    options={[{ value: '', label: 'No account' }, ...activeWallets.map(w => ({ value: w.id, label: w.name }))]}
+                    placeholder={t('domains.finance.noAccount')}
+                    options={[{ value: '', label: t('domains.finance.noAccount') }, ...activeWallets.map(w => ({ value: w.id, label: w.name }))]}
                   />
                 </div>
               )
@@ -340,17 +346,17 @@ export function AddTransactionModal({
 
             {/* Description */}
             <div>
-              <label className="block text-[11px] font-bold text-text-muted mb-1.5 uppercase tracking-wider">Description (optional)</label>
-              <input
+              <label htmlFor={`${uid}-description`} className="block text-xs font-bold text-text-muted mb-1.5 uppercase tracking-wider">{t('domains.finance.descriptionOptional')}</label>
+              <input id={`${uid}-description`}
                 type="text"
-                placeholder={type === 'transfer' ? 'e.g. Savings allocation' : 'What was this for?'}
+                placeholder={type === 'transfer' ? t('domains.finance.descriptionTransferPlaceholder') : t('domains.finance.descriptionPlaceholder')}
                 value={description}
                 onChange={e => setDescription(e.target.value)}
-                className="w-full bg-surface-2 border border-border rounded-xl px-4 py-2.5 text-xs text-text placeholder-text-muted focus:border-accent focus:outline-none"
+                className="w-full bg-surface-2 border border-border rounded-xl px-4 py-2.5 text-xs text-text placeholder-text-muted focus:border-accent"
               />
             </div>
 
-            <button
+            <button aria-label={justSaved ? t('domains.finance.savedExcl') : addTransaction.isPending ? t('domains.finance.saving') : t('domains.finance.saveTransaction')}
               type="submit"
               disabled={!amount || addTransaction.isPending || justSaved}
               className={clsx(
@@ -359,7 +365,7 @@ export function AddTransactionModal({
               )}
             >
               {justSaved && <Check size={16} />}
-              {justSaved ? 'Saved!' : addTransaction.isPending ? 'Saving…' : 'Save Transaction'}
+              {justSaved ? t('domains.finance.savedExcl') : addTransaction.isPending ? t('domains.finance.saving') : t('domains.finance.saveTransaction')}
             </button>
           </form>
         </Dialog.Content>

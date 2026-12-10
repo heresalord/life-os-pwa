@@ -1,4 +1,4 @@
-import type { MessageAttachment, Note, Task, InboxItem } from '../db/schema'
+import type { MessageAttachment, Note, Task, InboxItem } from '../types/models'
 
 /**
  * Creates an immutable snapshot for a Note.

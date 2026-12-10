@@ -11,6 +11,7 @@ import {
   markUserRecoveryKeyVerified,
 } from '../../lib/recoveryKey'
 import { haptic } from '../../lib/haptic'
+import { useTranslation } from '../../i18n'
 
 interface RecoveryKeyModalProps {
   userId: string
@@ -36,6 +37,7 @@ export function RecoveryKeyModal({
   const [selectedAnswers, setSelectedAnswers] = useState<string[]>([])
   const [candidateChips, setCandidateChips] = useState<string[]>([])
   const [phrase, setPhrase] = useState<string[]>([])
+  const { t, formatDate, formatNumber } = useTranslation()
 
   // Initialize modal view whenever opened
   useEffect(() => {
@@ -90,12 +92,11 @@ export function RecoveryKeyModal({
   }
 
   const handleDownload = () => {
-    const content = `KAIRO - MASTER RECOVERY KEY
-Generated: ${new Date().toLocaleDateString()}
-Account: ${email}
+    const content = `${t('shell.recovery.file_title')}
+${t('shell.recovery.file_generated', { date: formatDate(new Date()) })}
+${t('shell.recovery.file_account', { email })}
 
-Keep this 12-word recovery phrase offline in a safe place.
-Never share these words with anyone.
+${t('shell.recovery.file_warning')}
 
 1. ${phrase[0]}    2. ${phrase[1]}    3. ${phrase[2]}    4. ${phrase[3]}
 5. ${phrase[4]}    6. ${phrase[5]}    7. ${phrase[6]}    8. ${phrase[7]}
@@ -138,17 +139,14 @@ Never share these words with anyone.
         onVerified?.()
       } catch (err: unknown) {
         haptic('error')
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : 'Could not save recovery key to server. Please check your connection and try again.'
-        )
+        console.error('[RecoveryKeyModal] save failed:', err)
+        setErrorMsg(t('shell.recovery.save_error'))
       } finally {
         setSaving(false)
       }
     } else {
       haptic('error')
-      setErrorMsg('Incorrect word order. Please check your written phrase and try again.')
+      setErrorMsg(t('shell.recovery.incorrect_order'))
       setSelectedAnswers([])
     }
   }
@@ -174,36 +172,36 @@ Never share these words with anyone.
                   </div>
                   <div>
                     <Dialog.Title className="text-base font-display font-bold text-text">
-                      Master Recovery Key Active
+                      {t('shell.recovery.active_title')}
                     </Dialog.Title>
                     <p className="text-xs text-text-secondary">
-                      Verified & stored securely on the server
+                      {t('shell.recovery.active_subtitle')}
                     </p>
                   </div>
                 </div>
-                <Dialog.Close aria-label="Close" className="p-1 text-text-muted hover:text-text rounded-lg">
+                <Dialog.Close aria-label={t('common.close')} className="p-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-text-muted hover:text-text rounded-lg -m-2">
                   <X size={18} />
                 </Dialog.Close>
               </div>
 
               <div className="bg-surface-2 border border-border rounded-2xl p-4 text-xs text-text-secondary leading-relaxed">
-                For your security, Kairo does not keep your 12-word phrase on this device after you verify it. Keep the copy you saved in a safe offline place.
+                {t('shell.recovery.active_body')}
               </div>
 
               <div className="flex flex-col gap-2">
-                <button
+                <button aria-label={t('shell.recovery.generate_new')}
                   type="button"
                   onClick={handleStartRotation}
                   className="w-full py-3 bg-surface-2 hover:bg-muted border border-border text-text font-semibold text-xs rounded-xl transition-colors"
                 >
-                  Generate New Recovery Key (Replaces Current)
+                  {t('shell.recovery.generate_new')}
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenChange(false)}
                   className="w-full py-3 bg-accent text-bg font-semibold text-sm rounded-xl hover:bg-accent-dim transition-colors"
                 >
-                  Done
+                  {t('common.done')}
                 </button>
               </div>
             </div>
@@ -219,14 +217,14 @@ Never share these words with anyone.
                   </div>
                   <div>
                     <Dialog.Title className="text-base font-display font-bold text-text">
-                      Master Recovery Key
+                      {t('shell.recovery.title')}
                     </Dialog.Title>
                     <p className="text-xs text-text-secondary">
-                      Zero-email account recovery & backup
+                      {t('shell.recovery.subtitle')}
                     </p>
                   </div>
                 </div>
-                <Dialog.Close className="p-1 text-text-muted hover:text-text rounded-lg">
+                <Dialog.Close aria-label={t('common.close')} className="p-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-text-muted hover:text-text rounded-lg -m-2">
                   <X size={18} />
                 </Dialog.Close>
               </div>
@@ -234,7 +232,7 @@ Never share these words with anyone.
               <div className="bg-warning/10 border border-warning/25 rounded-2xl p-4 flex items-start gap-3 text-xs text-text-secondary leading-relaxed">
                 <AlertTriangle size={16} className="text-warning flex-shrink-0 mt-0.5" />
                 <p>
-                  Write down these <strong>12 words in order</strong>. If you ever forget your password, this is the only key that can restore your account without sending emails.
+                  {t('shell.recovery.write_down')}
                 </p>
               </div>
 
@@ -245,8 +243,8 @@ Never share these words with anyone.
                     key={idx}
                     className="flex items-center gap-2 bg-surface-2 border border-border/80 rounded-xl px-3 py-2 text-xs font-mono"
                   >
-                    <span className="text-text-muted text-[10px] font-bold w-4 text-right">
-                      {idx + 1}.
+                    <span className="text-text-muted text-xs font-bold w-4 text-right">
+                      {formatNumber(idx + 1)}.
                     </span>
                     <span className="font-semibold text-text tracking-wide truncate">
                       {word}
@@ -257,28 +255,28 @@ Never share these words with anyone.
 
               {/* Action Buttons: Copy & Download */}
               <div className="flex gap-2">
-                <button
+                <button aria-label={copied ? t('shell.recovery.copied') : t('shell.recovery.copy')}
                   onClick={handleCopy}
-                  className="flex-1 flex items-center justify-center gap-2 py-2 bg-surface-2 hover:bg-muted border border-border text-text font-medium text-xs rounded-xl transition-colors"
+                  className="flex-1 flex items-center justify-center gap-2 py-2 min-h-[44px] bg-surface-2 hover:bg-muted border border-border text-text font-medium text-xs rounded-xl transition-colors"
                 >
                   {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
-                  {copied ? 'Copied to Clipboard' : 'Copy Phrase'}
+                  {copied ? t('shell.recovery.copied') : t('shell.recovery.copy')}
                 </button>
-                <button
+                <button aria-label={t('shell.recovery.download')}
                   onClick={handleDownload}
-                  className="flex-1 flex items-center justify-center gap-2 py-2 bg-surface-2 hover:bg-muted border border-border text-text font-medium text-xs rounded-xl transition-colors"
+                  className="flex-1 flex items-center justify-center gap-2 py-2 min-h-[44px] bg-surface-2 hover:bg-muted border border-border text-text font-medium text-xs rounded-xl transition-colors"
                 >
                   <Download size={14} />
-                  Download .txt
+                  {t('shell.recovery.download')}
                 </button>
               </div>
 
               {/* Next Step Button */}
-              <button
+              <button aria-label={t('shell.recovery.saved_test')}
                 onClick={handleStartQuiz}
                 className="w-full py-3 bg-accent text-bg font-semibold text-sm rounded-xl hover:bg-accent-dim transition-all flex items-center justify-center gap-2 mt-2 shadow-sm"
               >
-                I've Saved It · Test & Verify <ArrowRight size={16} />
+                {t('shell.recovery.saved_test')} <ArrowRight size={16} />
               </button>
             </div>
           )}
@@ -293,23 +291,23 @@ Never share these words with anyone.
                   </div>
                   <div>
                     <Dialog.Title className="text-base font-display font-bold text-text">
-                      Verify Recovery Key
+                      {t('shell.recovery.verify_title')}
                     </Dialog.Title>
                     <p className="text-xs text-text-secondary">
-                      Tap the 3 requested words in order
+                      {t('shell.recovery.verify_subtitle')}
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => setStep('view')}
-                  className="text-xs text-text-muted hover:text-accent font-medium flex items-center gap-1"
+                  className="text-xs text-text-muted hover:text-accent font-medium flex items-center gap-1 min-h-[44px] px-2 -m-2"
                 >
-                  <RotateCcw size={12} /> View again
+                  <RotateCcw size={12} /> {t('shell.recovery.view_again')}
                 </button>
               </div>
 
               {errorMsg && (
-                <div className="bg-danger/10 border border-danger/30 rounded-xl p-3 text-xs text-danger flex items-center gap-2 animate-in fade-in">
+                <div role="alert" className="bg-danger/10 border border-danger/30 rounded-xl p-3 text-xs text-danger flex items-center gap-2 animate-in fade-in">
                   <AlertTriangle size={14} /> {errorMsg}
                 </div>
               )}
@@ -319,8 +317,11 @@ Never share these words with anyone.
                 {quizPositions.map((pos, slotIdx) => {
                   const filledWord = selectedAnswers[slotIdx]
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={pos}
+                      disabled={!filledWord}
+                      aria-label={filledWord ? t('shell.recovery.remove_word', { word: filledWord }) : t('shell.recovery.word_number', { number: formatNumber(pos + 1) })}
                       onClick={() => filledWord && handleChipClick(filledWord)}
                       className={`flex flex-col items-center justify-center p-3 rounded-2xl border transition-all cursor-pointer min-h-[64px] ${
                         filledWord
@@ -328,21 +329,21 @@ Never share these words with anyone.
                           : 'bg-surface-2 border-dashed border-border text-text-muted'
                       }`}
                     >
-                      <span className="text-[10px] uppercase tracking-wider font-bold opacity-75 mb-0.5">
-                        Word #{pos + 1}
+                      <span className="text-xs uppercase tracking-wider font-bold opacity-75 mb-0.5">
+                        {t('shell.recovery.word_number', { number: formatNumber(pos + 1) })}
                       </span>
                       <span className="text-xs font-mono font-bold">
                         {filledWord || '—'}
                       </span>
-                    </div>
+                    </button>
                   )
                 })}
               </div>
 
               {/* Word Chips Bank */}
               <div>
-                <p className="text-[11px] font-bold text-text-muted uppercase tracking-wider mb-3">
-                  Select matching words:
+                <p className="text-xs font-bold text-text-muted uppercase tracking-wider mb-3">
+                  {t('shell.recovery.select_words')}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {candidateChips.map(word => {
@@ -350,9 +351,12 @@ Never share these words with anyone.
                     return (
                       <button
                         key={word}
+                        type="button"
+                        aria-pressed={isSelected}
+                        aria-label={t('shell.recovery.select_word', { word })}
                         disabled={isSelected}
                         onClick={() => handleChipClick(word)}
-                        className={`px-4 py-2 rounded-xl text-xs font-mono transition-all ${
+                        className={`px-4 py-2 min-h-[44px] rounded-xl text-xs font-mono transition-all ${
                           isSelected
                             ? 'bg-surface-2/40 border border-border/40 text-text-muted/40 cursor-not-allowed'
                             : 'bg-surface-2 border border-border text-text hover:border-accent hover:text-accent font-medium active:scale-95'
@@ -372,14 +376,14 @@ Never share these words with anyone.
                   disabled={selectedAnswers.length === 0}
                   className="px-4 py-3 bg-surface-2 text-text-secondary hover:text-text font-medium text-xs rounded-xl transition-colors disabled:opacity-40"
                 >
-                  Clear
+                  {t('shell.recovery.clear')}
                 </button>
-                <button
+                <button aria-label={saving ? t('shell.recovery.saving') : t('shell.recovery.verify_protect')}
                   onClick={handleVerifyQuiz}
                   disabled={selectedAnswers.length !== 3 || saving}
                   className="flex-1 py-3 bg-accent text-bg font-semibold text-sm rounded-xl hover:bg-accent-dim transition-all disabled:opacity-40 flex items-center justify-center gap-2"
                 >
-                  {saving ? 'Saving…' : 'Verify & Protect Account'}
+                  {saving ? t('shell.recovery.saving') : t('shell.recovery.verify_protect')}
                 </button>
               </div>
             </div>
@@ -392,18 +396,18 @@ Never share these words with anyone.
                 <ShieldCheck size={36} />
               </div>
               <div>
-                <h3 className="text-lg font-display font-bold text-text">
-                  Account Fully Protected
-                </h3>
+                <Dialog.Title className="text-lg font-display font-bold text-text">
+                  {t('shell.recovery.success_title')}
+                </Dialog.Title>
                 <p className="text-xs text-text-secondary mt-2 max-w-sm mx-auto leading-relaxed">
-                  Your Master Recovery Key is verified. You can now reset your password at any time without needing email confirmation.
+                  {t('shell.recovery.success_body')}
                 </p>
               </div>
               <button
                 onClick={() => onOpenChange(false)}
                 className="w-full py-3 bg-success text-bg font-semibold text-sm rounded-xl hover:bg-success/90 transition-colors shadow-sm mt-4"
               >
-                Done
+                {t('common.done')}
               </button>
             </div>
           )}

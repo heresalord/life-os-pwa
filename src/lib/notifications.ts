@@ -1,10 +1,15 @@
 import { supabase } from './supabase'
-import type { NotificationPreference, Device } from '../db/schema'
+import { callRpc } from './rpc'
+import type { NotificationPreference, Device } from '../types/models'
 
 export interface EventCatalogItem {
   type: string
+  /** English fallback; render via t(labelKey) for the active locale. */
   label: string
+  labelKey: string
+  /** English fallback; render via t(descriptionKey) for the active locale. */
   description: string
+  descriptionKey: string
   category: 'social' | 'collaboration' | 'productivity' | 'finance'
   defaultInApp: boolean
   defaultEmail: boolean
@@ -15,7 +20,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'project.member_joined': {
     type: 'project.member_joined',
     label: 'Project Member Joined',
+    labelKey: 'shell.notifications.events.project_member_joined.label',
     description: 'When someone joins or accepts your project invite',
+    descriptionKey: 'shell.notifications.events.project_member_joined.description',
     category: 'collaboration',
     defaultInApp: true,
     defaultEmail: false,
@@ -24,7 +31,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'share.invited': {
     type: 'share.invited',
     label: 'Invitation Received',
+    labelKey: 'shell.notifications.events.share_invited.label',
     description: 'When you are invited to collaborate on a project, task, or note',
+    descriptionKey: 'shell.notifications.events.share_invited.description',
     category: 'collaboration',
     defaultInApp: true,
     defaultEmail: true,
@@ -33,7 +42,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'friend.request_received': {
     type: 'friend.request_received',
     label: 'Friend Request',
+    labelKey: 'shell.notifications.events.friend_request_received.label',
     description: 'When someone sends you a friend connection request',
+    descriptionKey: 'shell.notifications.events.friend_request_received.description',
     category: 'social',
     defaultInApp: true,
     defaultEmail: true,
@@ -42,7 +53,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'friend.request_accepted': {
     type: 'friend.request_accepted',
     label: 'Friend Request Accepted',
+    labelKey: 'shell.notifications.events.friend_request_accepted.label',
     description: 'When your friend connection request is accepted',
+    descriptionKey: 'shell.notifications.events.friend_request_accepted.description',
     category: 'social',
     defaultInApp: true,
     defaultEmail: false,
@@ -51,7 +64,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'note.shared': {
     type: 'note.shared',
     label: 'Note Shared',
+    labelKey: 'shell.notifications.events.note_shared.label',
     description: 'When someone shares a note with you',
+    descriptionKey: 'shell.notifications.events.note_shared.description',
     category: 'collaboration',
     defaultInApp: true,
     defaultEmail: false,
@@ -60,7 +75,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'book.recommended': {
     type: 'book.recommended',
     label: 'Book Recommended',
+    labelKey: 'shell.notifications.events.book_recommended.label',
     description: 'When a friend recommends a book to read',
+    descriptionKey: 'shell.notifications.events.book_recommended.description',
     category: 'social',
     defaultInApp: true,
     defaultEmail: false,
@@ -69,7 +86,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'finance.budget_warning': {
     type: 'finance.budget_warning',
     label: 'Budget Warning',
+    labelKey: 'shell.notifications.events.budget_warning.label',
     description: 'When your spending reaches 80% or more of your budget limit',
+    descriptionKey: 'shell.notifications.events.budget_warning.description',
     category: 'finance',
     defaultInApp: true,
     defaultEmail: true,
@@ -78,7 +97,9 @@ export const EVENT_CATALOG: Record<string, EventCatalogItem> = {
   'task.reminder': {
     type: 'task.reminder',
     label: 'Task Reminder',
+    labelKey: 'shell.notifications.events.task_reminder.label',
     description: 'Reminders for scheduled, due, or overdue tasks',
+    descriptionKey: 'shell.notifications.events.task_reminder.description',
     category: 'productivity',
     defaultInApp: true,
     defaultEmail: false,
@@ -184,56 +205,34 @@ export async function updateNotificationPreference(
 }
 
 /**
- * Registers or updates a device push token for a user.
+ * Registers or updates a device push token via the hardened RPC
+ * (one account per token; direct table writes are revoked).
  */
 export async function registerDeviceToken(
-  userId: string,
+  _userId: string,
   token: string,
   platform: 'ios' | 'android' | 'web' | 'pwa'
 ): Promise<Device | null> {
-  try {
-    const { data, error } = await supabase
-      .from('devices')
-      .upsert(
-        {
-          user_id: userId,
-          platform,
-          push_token: token,
-          last_seen_at: new Date().toISOString()
-        },
-        { onConflict: 'user_id,push_token' }
-      )
-      .select()
-      .single()
-
-    if (error) {
-      console.warn('[devices] Error registering device token:', error)
-      return null
-    }
-
-    return data as Device
-  } catch (err) {
-    console.warn('[devices] Failed to register device:', err)
+  const { data, error } = await callRpc<Device>('register_push_token', {
+    p_platform: platform,
+    p_token: token,
+  })
+  if (error) {
+    console.warn('[devices] Error registering device token:', error.message)
     return null
   }
+  return data
 }
 
 /**
- * Removes a device token on sign out or push opt-out.
+ * Removes a device token on sign out or push opt-out via RPC.
  */
 export async function unregisterDeviceToken(
-  userId: string,
+  _userId: string,
   token: string
 ): Promise<void> {
-  try {
-    await supabase
-      .from('devices')
-      .delete()
-      .eq('user_id', userId)
-      .eq('push_token', token)
-  } catch (err) {
-    console.warn('[devices] Failed to unregister device token:', err)
-  }
+  const { error } = await callRpc<boolean>('unregister_push_token', { p_token: token })
+  if (error) console.warn('[devices] Failed to unregister device token:', error.message)
 }
 
 /**

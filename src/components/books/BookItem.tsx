@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
+import { useId, useState, useRef, useEffect } from 'react'
 import {
   Trash2, Pencil, CheckCheck, BookX, ChevronDown, ChevronUp,
   X, BookOpen, Star, Quote, MoreHorizontal,
@@ -8,27 +8,44 @@ import { useBookMutations } from '../../hooks/useBookMutations'
 import { useQuotesQuery } from '../../hooks/useQuotesQuery'
 import { useQuoteMutations } from '../../hooks/useQuoteMutations'
 import { haptic } from '../../lib/haptic'
-import type { Book } from '../../db/schema'
+import type { Book } from '../../types/models'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
+import { useTranslation, parseLocalizedNumber } from '../../i18n'
 
 // ── Star rating widget ────────────────────────────────────────────────────
 function StarRating({
-  value, onChange, size = 18, readOnly = false,
-}: { value: number | null; onChange?: (v: number) => void; size?: number; readOnly?: boolean }) {
+  value, onChange, size = 18, readOnly = false, labelledBy,
+}: { value: number | null; onChange?: (v: number) => void; size?: number; readOnly?: boolean; labelledBy?: string }) {
+  const { t } = useTranslation()
   const [hovered, setHovered] = useState<number | null>(null)
   const display = hovered ?? value ?? 0
+  if (readOnly) {
+    return (
+      <div role="img" aria-label={value ? t('domains.books.ratingValue', { count: value }) : undefined} className="flex items-center gap-1">
+        {[1, 2, 3, 4, 5].map(n => (
+          <Star key={n} size={size} className={n <= display ? 'text-warning fill-warning' : 'text-border'} strokeWidth={1.5} />
+        ))}
+      </div>
+    )
+  }
   return (
-    <div className="flex items-center gap-1">
+    <div role="radiogroup" aria-labelledby={labelledBy} aria-label={labelledBy ? undefined : t('domains.books.ratingGroup')} className="flex items-center gap-1">
       {[1, 2, 3, 4, 5].map(n => (
         <button
           key={n}
           type="button"
-          disabled={readOnly}
-          onClick={() => !readOnly && onChange?.(n)}
-          onMouseEnter={() => !readOnly && setHovered(n)}
-          onMouseLeave={() => !readOnly && setHovered(null)}
-          className={clsx('transition-colors', readOnly ? 'cursor-default' : 'cursor-pointer')}
+          role="radio"
+          aria-checked={value === n}
+          aria-label={t('domains.books.ratingLabel', { count: n })}
+          onClick={() => onChange?.(n)}
+          onKeyDown={e => {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowUp') { e.preventDefault(); onChange?.(Math.min(5, (value ?? 0) + 1)) }
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') { e.preventDefault(); onChange?.(Math.max(1, (value ?? 2) - 1)) }
+          }}
+          onMouseEnter={() => setHovered(n)}
+          onMouseLeave={() => setHovered(null)}
+          className="transition-colors cursor-pointer min-w-11 min-h-11 flex items-center justify-center"
           style={{ lineHeight: 1 }}
         >
           <Star
@@ -44,6 +61,7 @@ function StarRating({
 
 // ── Finish flow ───────────────────────────────────────────────────────────
 function FinishBookFlow({ book, open, onClose }: { book: Book; open: boolean; onClose: () => void }) {
+  const { t } = useTranslation()
   const { updateBook } = useBookMutations()
   const [step, setStep] = useState(1)
   const [q1, setQ1] = useState('')
@@ -62,7 +80,7 @@ function FinishBookFlow({ book, open, onClose }: { book: Book; open: boolean; on
 
   const handleFinish = async () => {
     setSaving(true)
-    const reflection = `**What I learned:**\n${q1.trim()}\n\n**What I'll remember:**\n${q2.trim()}\n\n**Would I recommend it?**\n${q3.trim()}`
+    const reflection = `**${t('domains.books.reflectionLearned')}**\n${q1.trim()}\n\n**${t('domains.books.reflectionRemember')}**\n${q2.trim()}\n\n**${t('domains.books.reflectionRecommend')}**\n${q3.trim()}`
     await updateBook.mutateAsync({ id: book.id, updates: {
       status: 'finished', reflection,
       finished_at: new Date().toISOString().split('T')[0],
@@ -83,51 +101,51 @@ function FinishBookFlow({ book, open, onClose }: { book: Book; open: boolean; on
         >
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-5 sm:hidden" />
           <div className="flex items-center justify-between mb-3">
-            <Dialog.Title className="text-base font-display text-text">Finishing "{book.title}"</Dialog.Title>
-            <button onClick={onClose} className="text-text-muted hover:text-text"><X size={18} /></button>
+            <Dialog.Title className="text-base font-display text-text">{t('domains.books.finishing', { title: book.title })}</Dialog.Title>
+            <button onClick={onClose} aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></button>
           </div>
           <div className="flex gap-2 mb-6">
             {Array.from({ length: STEPS }, (_, i) => (
               <div key={i} className={`flex-1 h-1 rounded-full transition-all duration-300 ${i + 1 <= step ? 'bg-success' : 'bg-surface-2'}`} />
             ))}
           </div>
-          <p className="text-[11px] text-text-muted uppercase tracking-wider mb-2">Step {step} of {STEPS}</p>
+          <p className="text-xs text-text-muted uppercase tracking-wider mb-2">{t('domains.books.stepOf', { step, total: STEPS })}</p>
 
           {step === 1 && (
             <div className="space-y-3">
-              <p className="text-lg font-display text-text">What did this book teach you?</p>
-              <p className="text-sm text-text-secondary">A key idea, a new perspective, something that changed how you think.</p>
-              <textarea autoFocus value={q1} onChange={e => setQ1(e.target.value)} rows={4} placeholder="Write at least a sentence…"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-success focus:outline-none resize-none" />
+              <p className="text-lg font-display text-text">{t('domains.books.finishQ1')}</p>
+              <p className="text-sm text-text-secondary">{t('domains.books.finishQ1Hint')}</p>
+              <textarea autoFocus value={q1} onChange={e => setQ1(e.target.value)} rows={4} placeholder={t('domains.books.writeSentence')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-success resize-none" />
             </div>
           )}
           {step === 2 && (
             <div className="space-y-3">
-              <p className="text-lg font-display text-text">What will you remember in a year?</p>
-              <p className="text-sm text-text-secondary">The one thing that will stick — a quote, a story, a concept.</p>
-              <textarea autoFocus value={q2} onChange={e => setQ2(e.target.value)} rows={4} placeholder="Write at least a sentence…"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-success focus:outline-none resize-none" />
+              <p className="text-lg font-display text-text">{t('domains.books.finishQ2')}</p>
+              <p className="text-sm text-text-secondary">{t('domains.books.finishQ2Hint')}</p>
+              <textarea autoFocus value={q2} onChange={e => setQ2(e.target.value)} rows={4} placeholder={t('domains.books.writeSentence')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-success resize-none" />
             </div>
           )}
           {step === 3 && (
             <div className="space-y-3">
-              <p className="text-lg font-display text-text">Would you recommend it?</p>
-              <p className="text-sm text-text-secondary">To whom, and why — or why not.</p>
-              <textarea autoFocus value={q3} onChange={e => setQ3(e.target.value)} rows={4} placeholder="Write at least a sentence…"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-success focus:outline-none resize-none" />
+              <p className="text-lg font-display text-text">{t('domains.books.finishQ3')}</p>
+              <p className="text-sm text-text-secondary">{t('domains.books.finishQ3Hint')}</p>
+              <textarea autoFocus value={q3} onChange={e => setQ3(e.target.value)} rows={4} placeholder={t('domains.books.writeSentence')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-success resize-none" />
             </div>
           )}
           {step === 4 && (
             <div className="space-y-5 py-2">
               <div>
-                <p className="text-lg font-display text-text mb-1">Rate this book</p>
-                <p className="text-sm text-text-secondary mb-5">Optional — how would you rate it overall?</p>
+                <p className="text-lg font-display text-text mb-1">{t('domains.books.rateBook')}</p>
+                <p className="text-sm text-text-secondary mb-5">{t('domains.books.rateOptional')}</p>
                 <div className="flex justify-center">
                   <StarRating value={rating} onChange={setRating} size={36} />
                 </div>
                 {rating && (
                   <p className="text-center text-sm text-text-muted mt-3">
-                    {['', 'Did not enjoy it', 'It was okay', 'Liked it', 'Really liked it', 'Loved it'][rating]}
+                    {t(`domains.books.rating${rating}`)}
                   </p>
                 )}
               </div>
@@ -137,15 +155,15 @@ function FinishBookFlow({ book, open, onClose }: { book: Book; open: boolean; on
           <div className="flex gap-3 mt-5">
             {step > 1 && (
               <button onClick={() => setStep(s => s - 1)}
-                className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">Back</button>
+                className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">{t('common.back')}</button>
             )}
             {step < STEPS ? (
               <button onClick={() => setStep(s => s + 1)} disabled={!canNext}
-                className="flex-[2] py-3 bg-success/20 text-success font-medium rounded-xl hover:bg-success/30 transition-colors disabled:opacity-40">Next</button>
+                className="flex-[2] py-3 bg-success/20 text-success font-medium rounded-xl hover:bg-success/30 transition-colors disabled:opacity-40">{t('common.next')}</button>
             ) : (
-              <button onClick={handleFinish} disabled={saving}
+              <button aria-label={saving ? t('domains.books.saving') : t('domains.books.markFinished')} onClick={handleFinish} disabled={saving}
                 className="flex-[2] py-3 bg-success text-bg font-medium rounded-xl hover:bg-success/90 transition-colors disabled:opacity-40">
-                {saving ? 'Saving…' : 'Mark as Finished ✓'}
+                {saving ? t('domains.books.saving') : t('domains.books.markFinished')}
               </button>
             )}
           </div>
@@ -157,16 +175,17 @@ function FinishBookFlow({ book, open, onClose }: { book: Book; open: boolean; on
 
 // ── Quotes panel ──────────────────────────────────────────────────────────
 function QuotesPanel({ book, open, onClose }: { book: Book; open: boolean; onClose: () => void }) {
+  const { t, formatNumber } = useTranslation()
   const { data: quotes = [], isLoading } = useQuotesQuery(open ? book.id : null)
   const { addQuote, deleteQuote } = useQuoteMutations(book.id)
   const [text, setText] = useState('')
   const [page, setPage] = useState('')
 
   const handleAdd = () => {
-    const t = text.trim()
-    if (!t) return
+    const trimmed = text.trim()
+    if (!trimmed) return
     haptic('light')
-    addQuote.mutate({ text: t, page: page ? parseInt(page) : null }, {
+    addQuote.mutate({ text: trimmed, page: page ? Math.round(parseLocalizedNumber(page)) : null }, {
       onSuccess: () => { setText(''); setPage('') },
     })
   }
@@ -183,9 +202,9 @@ function QuotesPanel({ book, open, onClose }: { book: Book; open: boolean; onClo
             <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <Dialog.Title className="text-base font-medium text-text">
-                Quotes · <span className="text-text-muted font-normal text-sm">{book.title}</span>
+                {t('domains.books.quotesTitle', { title: book.title })}
               </Dialog.Title>
-              <button onClick={onClose} className="text-text-muted hover:text-text"><X size={18} /></button>
+              <button onClick={onClose} aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></button>
             </div>
             {/* Add quote */}
             <div className="space-y-2 mb-4">
@@ -193,24 +212,25 @@ function QuotesPanel({ book, open, onClose }: { book: Book; open: boolean; onClo
                 value={text}
                 onChange={e => setText(e.target.value)}
                 rows={2}
-                placeholder="Paste or type a quote…"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-sm text-text placeholder-text-muted focus:border-accent focus:outline-none resize-none"
+                placeholder={t('domains.books.quotePlaceholder')} aria-label={t('domains.books.quotes')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-sm text-text placeholder-text-muted focus:border-accent resize-none"
               />
               <div className="flex items-center gap-2">
                 <input
-                  type="number"
-                  min="1"
+                  type="text"
+                  inputMode="numeric"
+                  aria-label={t('domains.books.pageOptional')}
                   value={page}
                   onChange={e => setPage(e.target.value)}
-                  placeholder="Page (optional)"
-                  className="selectable w-36 bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text placeholder-text-muted focus:border-accent focus:outline-none"
+                  placeholder={t('domains.books.pageOptional')}
+                  className="selectable w-36 bg-surface-2 border border-border rounded-xl px-3 py-2 text-sm text-text placeholder-text-muted focus:border-accent"
                 />
-                <button
+                <button aria-label={addQuote.isPending ? t('domains.books.saving') : t('domains.books.saveQuote')}
                   onClick={handleAdd}
                   disabled={!text.trim() || addQuote.isPending}
                   className="flex-1 py-2 bg-accent text-bg font-medium text-sm rounded-xl hover:bg-accent-dim transition-colors disabled:opacity-40"
                 >
-                  {addQuote.isPending ? 'Saving…' : 'Save Quote'}
+                  {addQuote.isPending ? t('domains.books.saving') : t('domains.books.saveQuote')}
                 </button>
               </div>
             </div>
@@ -225,19 +245,19 @@ function QuotesPanel({ book, open, onClose }: { book: Book; open: boolean; onClo
             )}
             {!isLoading && quotes.length === 0 && (
               <p className="text-center text-sm text-text-muted py-6 italic">
-                No quotes saved yet. Highlight something worth keeping.
+                {t('domains.books.noQuotesPanel')}
               </p>
             )}
             {quotes.map(q => (
               <div key={q.id} className="group/quote relative bg-surface-2 border border-border rounded-xl p-4">
                 <p className="text-sm text-text leading-relaxed italic">"{q.text}"</p>
                 {q.page && (
-                  <p className="text-xs text-text-muted mt-2">— p. {q.page}</p>
+                  <p className="text-xs text-text-muted mt-2">{t('domains.books.quotePage', { page: formatNumber(q.page) })}</p>
                 )}
                 <button
                   onClick={() => { haptic('light'); deleteQuote.mutate(q.id) }}
-                  className="absolute top-3 right-3 p-1 text-text-muted opacity-0 group-hover/quote:opacity-100 focus:opacity-100 hover:text-danger transition-all"
-                  title="Delete quote"
+                  className="absolute top-3 right-3 p-1 min-w-11 min-h-11 flex items-center justify-center text-text-muted opacity-100 sm:opacity-0 sm:group-hover/quote:opacity-100 focus:opacity-100 hover:text-danger transition-all"
+                  title={t('domains.books.deleteQuote')} aria-label={t('domains.books.deleteQuote')}
                 >
                   <X size={13} />
                 </button>
@@ -252,6 +272,8 @@ function QuotesPanel({ book, open, onClose }: { book: Book; open: boolean; onClo
 
 // ── Edit modal ────────────────────────────────────────────────────────────
 function EditBookModal({ book, open, onClose }: { book: Book; open: boolean; onClose: () => void }) {
+  const { t } = useTranslation()
+  const uid = useId()
   const { updateBook } = useBookMutations()
   const [title, setTitle] = useState(book.title)
   const [author, setAuthor] = useState(book.author || '')
@@ -270,7 +292,7 @@ function EditBookModal({ book, open, onClose }: { book: Book; open: boolean; onC
     await updateBook.mutateAsync({ id: book.id, updates: {
       title: title.trim(),
       author: author.trim() || null,
-      total_pages: pages ? parseInt(pages) : null,
+      total_pages: pages ? Math.round(parseLocalizedNumber(pages)) : null,
       status,
       rating,
       genre: genre.trim() || null,
@@ -292,84 +314,84 @@ function EditBookModal({ book, open, onClose }: { book: Book; open: boolean; onC
           style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
-            <Dialog.Title className="text-base font-medium text-text">Edit Book</Dialog.Title>
-            <button onClick={onClose} className="text-text-muted hover:text-text"><X size={18} /></button>
+            <Dialog.Title className="text-base font-medium text-text">{t('domains.books.editBook')}</Dialog.Title>
+            <button onClick={onClose} aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></button>
           </div>
           <div className="space-y-4">
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Title</label>
-              <input value={title} onChange={e => setTitle(e.target.value)}
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+              <label htmlFor={`${uid}-title`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.title')}</label>
+              <input id={`${uid}-title`} value={title} onChange={e => setTitle(e.target.value)}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
             </div>
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Author</label>
-              <input value={author} onChange={e => setAuthor(e.target.value)} placeholder="Optional"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+              <label htmlFor={`${uid}-author`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.author')}</label>
+              <input id={`${uid}-author`} value={author} onChange={e => setAuthor(e.target.value)} placeholder={t('domains.books.optional')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
             </div>
             <div className="flex gap-3">
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Total Pages</label>
-                <input type="number" min="1" value={pages} onChange={e => setPages(e.target.value)} placeholder="Optional"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                <label htmlFor={`${uid}-total-pages`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.totalPages')}</label>
+                <input id={`${uid}-total-pages`} type="text" inputMode="numeric" aria-label={t('domains.books.totalPages')} value={pages} onChange={e => setPages(e.target.value)} placeholder={t('domains.books.optional')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
               <div className="flex-[2]">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Status</label>
-                <select value={status} onChange={e => setStatus(e.target.value as Book['status'])}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none appearance-none">
-                  <option value="to-read">To Read</option>
-                  <option value="reading">Reading</option>
-                  <option value="finished">Finished</option>
-                  <option value="abandoned">Abandoned</option>
+                <label htmlFor={`${uid}-status`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.status')}</label>
+                <select id={`${uid}-status`} value={status} onChange={e => setStatus(e.target.value as Book['status'])}
+                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent appearance-none">
+                  <option value="to-read">{t('domains.books.statusToRead')}</option>
+                  <option value="reading">{t('domains.books.statusReading')}</option>
+                  <option value="finished">{t('domains.books.statusFinished')}</option>
+                  <option value="abandoned">{t('domains.books.statusAbandoned')}</option>
                 </select>
               </div>
             </div>
 
             <div className="flex gap-3">
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Genre</label>
-                <input value={genre} onChange={e => setGenre(e.target.value)} placeholder="e.g. Non-fiction"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                <label htmlFor={`${uid}-genre`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.genre')}</label>
+                <input id={`${uid}-genre`} value={genre} onChange={e => setGenre(e.target.value)} placeholder={t('domains.books.genrePlaceholderNonFiction')} aria-label={t('domains.books.genre')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Source</label>
-                <select value={source} onChange={e => setSource(e.target.value as any)}
-                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none appearance-none">
-                  <option value="">Select source</option>
-                  <option value="physical">Physical</option>
-                  <option value="ebook">E-Book</option>
-                  <option value="audiobook">Audiobook</option>
-                  <option value="library">Library</option>
+                <label htmlFor={`${uid}-source`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.source')}</label>
+                <select id={`${uid}-source`} value={source} onChange={e => setSource(e.target.value as any)}
+                  className="w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent appearance-none">
+                  <option value="">{t('domains.books.selectSource')}</option>
+                  <option value="physical">{t('domains.books.sourcePhysical')}</option>
+                  <option value="ebook">{t('domains.books.sourceEbook')}</option>
+                  <option value="audiobook">{t('domains.books.sourceAudiobook')}</option>
+                  <option value="library">{t('domains.books.sourceLibrary')}</option>
                 </select>
               </div>
             </div>
 
             <div className="flex gap-3">
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">ISBN</label>
-                <input value={isbn} onChange={e => setIsbn(e.target.value)} placeholder="Optional"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                <label htmlFor={`${uid}-isbn`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.isbn')}</label>
+                <input id={`${uid}-isbn`} value={isbn} onChange={e => setIsbn(e.target.value)} placeholder={t('domains.books.optional')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Language</label>
-                <input value={language} onChange={e => setLanguage(e.target.value)} placeholder="e.g. English"
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                <label htmlFor={`${uid}-language`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.language')}</label>
+                <input id={`${uid}-language`} value={language} onChange={e => setLanguage(e.target.value)} placeholder={t('domains.books.languagePlaceholder')} aria-label={t('domains.books.language')}
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Shelves / Collections</label>
-              <input value={shelves} onChange={e => setShelves(e.target.value)} placeholder="e.g. Sci-Fi, Classics, Favorites"
-                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
-              <p className="text-[10px] text-text-muted mt-1">Separate shelf names with commas</p>
+              <label htmlFor={`${uid}-shelves`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.shelvesCollections')}</label>
+              <input id={`${uid}-shelves`} value={shelves} onChange={e => setShelves(e.target.value)} placeholder={t('domains.books.shelvesPlaceholder')} aria-label={t('domains.books.shelvesCollections')}
+                className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
+              <p className="text-xs text-text-muted mt-1">{t('domains.books.shelvesHint')}</p>
             </div>
 
             <div>
-              <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Rating</label>
-              <StarRating value={rating} onChange={setRating} size={22} />
+              <span id={`${uid}-rating`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.rating')}</span>
+              <StarRating labelledBy={`${uid}-rating`} value={rating} onChange={setRating} size={22} />
             </div>
-            <button onClick={handleSave} disabled={!title.trim() || saving}
+            <button aria-label={saving ? t('domains.books.saving') : t('domains.books.saveChanges')} onClick={handleSave} disabled={!title.trim() || saving}
               className="w-full py-3 bg-accent text-bg font-medium rounded-xl hover:bg-accent-dim transition-colors disabled:opacity-50">
-              {saving ? 'Saving…' : 'Save Changes'}
+              {saving ? t('domains.books.saving') : t('domains.books.saveChanges')}
             </button>
           </div>
         </Dialog.Content>
@@ -380,6 +402,7 @@ function EditBookModal({ book, open, onClose }: { book: Book; open: boolean; onC
 
 // ── Abandon modal ─────────────────────────────────────────────────────────
 function AbandonModal({ book, open, onClose }: { book: Book; open: boolean; onClose: () => void }) {
+  const { t } = useTranslation()
   const { updateBook } = useBookMutations()
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
@@ -399,18 +422,18 @@ function AbandonModal({ book, open, onClose }: { book: Book; open: boolean; onCl
           style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-2">
-            <Dialog.Title className="text-base font-medium text-text">Put it down?</Dialog.Title>
-            <button onClick={onClose} className="text-text-muted hover:text-text"><X size={18} /></button>
+            <Dialog.Title className="text-base font-medium text-text">{t('domains.books.abandonTitle')}</Dialog.Title>
+            <button onClick={onClose} aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></button>
           </div>
-          <p className="text-sm text-text-secondary mb-4">That's okay. Why are you stopping? <span className="text-text-muted">(Optional)</span></p>
+          <p className="text-sm text-text-secondary mb-4">{t('domains.books.abandonHint')}</p>
           <textarea value={reason} onChange={e => setReason(e.target.value)} rows={3}
-            placeholder="Not the right time, too dense, lost interest…"
-            className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-warning focus:outline-none resize-none mb-4" />
+            placeholder={t('domains.books.abandonPlaceholder')} aria-label={t('domains.books.abandonHint')}
+            className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text placeholder-text-muted focus:border-warning resize-none mb-4" />
           <div className="flex gap-3">
-            <button onClick={onClose} className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">Cancel</button>
-            <button onClick={handleAbandon} disabled={saving}
+            <button aria-label={t('common.cancel')} onClick={onClose} className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">{t('common.cancel')}</button>
+            <button aria-label={saving ? t('domains.books.saving') : t('domains.books.abandonBook')} onClick={handleAbandon} disabled={saving}
               className="flex-[2] py-3 bg-warning/20 text-warning font-medium rounded-xl hover:bg-warning/30 transition-colors disabled:opacity-50">
-              {saving ? 'Saving…' : 'Abandon Book'}
+              {saving ? t('domains.books.saving') : t('domains.books.abandonBook')}
             </button>
           </div>
         </Dialog.Content>
@@ -421,6 +444,8 @@ function AbandonModal({ book, open, onClose }: { book: Book; open: boolean; onCl
 
 // ── Progress modal ────────────────────────────────────────────────────────
 function ProgressModal({ book, open, onClose }: { book: Book; open: boolean; onClose: () => void }) {
+  const { t, formatNumber, formatPercent } = useTranslation()
+  const uid = useId()
   const { updateBook } = useBookMutations()
   const [page, setPage] = useState(book.current_page?.toString() || '0')
   const [extraPages, setExtraPages] = useState('')
@@ -428,15 +453,15 @@ function ProgressModal({ book, open, onClose }: { book: Book; open: boolean; onC
 
   const handleSave = async () => {
     setSaving(true)
-    const updates: Record<string, unknown> = { current_page: parseInt(page) || 0 }
-    if (!book.total_pages && extraPages) updates.total_pages = parseInt(extraPages)
+    const updates: Record<string, unknown> = { current_page: Math.round(parseLocalizedNumber(page)) || 0 }
+    if (!book.total_pages && extraPages) updates.total_pages = Math.round(parseLocalizedNumber(extraPages))
     await updateBook.mutateAsync({ id: book.id, updates })
     setSaving(false)
     onClose()
   }
 
-  const total = book.total_pages || (extraPages ? parseInt(extraPages) : null)
-  const pct = total ? Math.min(Math.round(((parseInt(page) || 0) / total) * 100), 100) : 0
+  const total = book.total_pages || (extraPages ? Math.round(parseLocalizedNumber(extraPages)) : null)
+  const pct = total ? Math.min(Math.round(((Math.round(parseLocalizedNumber(page)) || 0) / total) * 100), 100) : 0
 
   return (
     <Dialog.Root open={open} onOpenChange={v => { if (!v) onClose() }}>
@@ -446,40 +471,40 @@ function ProgressModal({ book, open, onClose }: { book: Book; open: boolean; onC
           style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
           <div className="w-10 h-1 rounded-full bg-border mx-auto mb-4 sm:hidden" />
           <div className="flex items-center justify-between mb-4">
-            <Dialog.Title className="text-base font-medium text-text">Update Progress</Dialog.Title>
-            <button onClick={onClose} className="text-text-muted hover:text-text"><X size={18} /></button>
+            <Dialog.Title className="text-base font-medium text-text">{t('domains.books.updateProgress')}</Dialog.Title>
+            <button onClick={onClose} aria-label={t('common.close')} className="text-text-muted hover:text-text min-w-11 min-h-11 flex items-center justify-center"><X size={18} /></button>
           </div>
           <div className="space-y-4">
             <div className="flex gap-3 items-end">
               <div className="flex-1">
-                <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Current Page</label>
-                <input autoFocus type="number" min="0" max={book.total_pages || undefined}
+                <label htmlFor={`${uid}-current-page`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.currentPage')}</label>
+                <input id={`${uid}-current-page`} autoFocus type="text" inputMode="numeric" aria-label={t('domains.books.currentPage')}
                   value={page} onChange={e => setPage(e.target.value)}
-                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none" />
+                  className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent" />
               </div>
               {!book.total_pages && (
                 <div className="flex-1">
-                  <label className="block text-xs text-text-muted mb-2 uppercase tracking-wider">Total Pages</label>
-                  <input type="number" min="1" value={extraPages} onChange={e => setExtraPages(e.target.value)}
-                    placeholder="Add now"
-                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent focus:outline-none placeholder-text-muted" />
+                  <label htmlFor={`${uid}-total-pages`} className="block text-xs text-text-muted mb-2 uppercase tracking-wider">{t('domains.books.totalPages')}</label>
+                  <input id={`${uid}-total-pages`} type="text" inputMode="numeric" aria-label={t('domains.books.totalPages')} value={extraPages} onChange={e => setExtraPages(e.target.value)}
+                    placeholder={t('domains.books.addNow')}
+                    className="selectable w-full bg-surface-2 border border-border rounded-xl px-4 py-3 text-text focus:border-accent placeholder-text-muted" />
                 </div>
               )}
-              {book.total_pages && <span className="text-text-muted pb-3">/ {book.total_pages}</span>}
+              {book.total_pages && <span className="text-text-muted pb-3">{t('domains.books.ofTotal', { total: formatNumber(book.total_pages) })}</span>}
             </div>
             {total && (
               <div>
                 <div className="flex justify-between text-xs text-text-muted mb-1">
-                  <span>Progress</span><span>{pct}%</span>
+                  <span>{t('domains.books.progress')}</span><span>{formatPercent(pct / 100)}</span>
                 </div>
-                <div className="h-2 bg-surface-2 rounded-full overflow-hidden">
+                <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('domains.books.progress')} className="h-2 bg-surface-2 rounded-full overflow-hidden">
                   <div className="h-full bg-info/60 rounded-full transition-all" style={{ width: `${pct}%` }} />
                 </div>
               </div>
             )}
-            <button onClick={handleSave} disabled={saving}
+            <button aria-label={saving ? t('domains.books.saving') : t('domains.books.saveProgress')} onClick={handleSave} disabled={saving}
               className="w-full py-3 bg-accent text-bg font-medium rounded-xl hover:bg-accent-dim transition-colors disabled:opacity-50">
-              {saving ? 'Saving…' : 'Save Progress'}
+              {saving ? t('domains.books.saving') : t('domains.books.saveProgress')}
             </button>
           </div>
         </Dialog.Content>
@@ -499,6 +524,7 @@ function BookActionsMenu({
   items: { label: string; icon: React.ComponentType<{ size?: number }>; onClick: () => void; tone?: 'default' | 'danger' }[]
   size?: number
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -514,23 +540,31 @@ function BookActionsMenu({
   return (
     <div ref={ref} className="relative">
       <button
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={t('domains.books.moreActions')}
         onClick={(e) => { e.stopPropagation(); haptic('light'); setOpen(v => !v) }}
-        title="More"
-        className="w-7 h-7 flex items-center justify-center rounded-full text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
+        onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}
+        title={t('domains.books.moreActions')}
+        className="w-11 h-11 flex items-center justify-center rounded-full text-text-muted hover:text-text hover:bg-surface-2 transition-colors"
       >
         <MoreHorizontal size={size} />
       </button>
       {open && (
         <div
-          className="absolute right-0 top-full mt-1 z-20 w-44 bg-surface border border-border rounded-xl shadow-lg py-1 animate-in fade-in slide-in-from-top-1 duration-150"
+          role="menu"
+          aria-label={t('domains.books.moreActions')}
+          onKeyDown={e => { if (e.key === 'Escape') setOpen(false) }}
+          className="absolute right-0 top-full mt-1 z-20 w-52 max-w-[80vw] bg-surface border border-border rounded-xl shadow-lg py-1 animate-in fade-in slide-in-from-top-1 duration-150"
           onClick={(e) => e.stopPropagation()}
         >
           {items.map(({ label, icon: Icon, onClick, tone }) => (
             <button
               key={label}
+              role="menuitem"
               onClick={() => { setOpen(false); onClick() }}
               className={clsx(
-                'w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-left transition-colors',
+                'w-full flex items-center gap-2.5 px-3 py-2 min-h-11 text-xs font-medium text-left transition-colors break-words',
                 tone === 'danger' ? 'text-danger hover:bg-danger/10' : 'text-text hover:bg-surface-2'
               )}
             >
@@ -553,6 +587,8 @@ export function BookItem({
   onDelete: (id: string) => void
   layoutMode?: 'grid' | 'hero'
 }) {
+  const { t, formatNumber, formatPercent } = useTranslation()
+  const shelfLabel = (name: string) => t(`domains.books.shelves.${name}`, name)
   const navigate = useNavigate()
   const { updateBook } = useBookMutations()
   const [showReflection, setShowReflection] = useState(false)
@@ -582,7 +618,9 @@ export function BookItem({
       <>
         <div className="flex flex-col sm:flex-row items-center gap-6 w-full mb-8">
           {/* Cover — same floating-shadow treatment as the grid, just larger */}
-          <div
+          <button
+            type="button"
+            aria-label={t('domains.books.openBook', { title: book.title })}
             onClick={() => navigate(`/books/${book.id}`)}
             className="relative w-36 sm:w-44 aspect-[2/3] flex-shrink-0 rounded-lg overflow-hidden shadow-xl ring-1 ring-black/10 cursor-pointer bg-surface-2 flex items-center justify-center mx-auto sm:mx-0 transition-transform hover:scale-[1.02] duration-300"
           >
@@ -591,13 +629,13 @@ export function BookItem({
             ) : (
               <span className="text-5xl opacity-20">📘</span>
             )}
-          </div>
+          </button>
 
           {/* Details */}
           <div className="flex-1 flex flex-col justify-center items-center sm:items-start text-center sm:text-left gap-3.5 w-full">
             <div className="w-full">
-              <p className="text-[11px] font-semibold text-text-muted uppercase tracking-wider mb-1 text-center sm:text-left">
-                Reading Now
+              <p className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-1 text-center sm:text-left">
+                {t('domains.books.readingNow')}
               </p>
               <button
                 onClick={() => navigate(`/books/${book.id}`)}
@@ -617,13 +655,13 @@ export function BookItem({
 
             {/* Progress — same thin unlabeled track as the grid cards, just wider */}
             <button onClick={() => setShowProgress(true)} className="group/prog space-y-1.5 w-full max-w-xs mx-auto sm:mx-0">
-              <div className="h-1.5 bg-surface-2 rounded-full overflow-hidden w-full">
+              <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('domains.books.progress')} className="h-1.5 bg-surface-2 rounded-full overflow-hidden w-full">
                 <div className="h-full bg-accent rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
               </div>
               <p className="text-xs text-text-muted text-center sm:text-left group-hover/prog:text-accent transition-colors">
                 {book.total_pages
-                  ? <>Page {book.current_page || 0} of {book.total_pages} · {pct}%</>
-                  : 'Tap to set progress'
+                  ? t('domains.books.pageOfPct', { current: formatNumber(book.current_page || 0), total: formatNumber(book.total_pages), percent: formatPercent(pct / 100) })
+                  : t('domains.books.tapSetProgress')
                 }
               </p>
             </button>
@@ -636,19 +674,19 @@ export function BookItem({
                 onClick={() => setShowFinish(true)}
                 className="text-sm font-semibold text-success hover:underline"
               >
-                Mark Finished
+                {t('domains.books.markFinishedShort')}
               </button>
               <button
                 onClick={() => setShowAbandon(true)}
                 className="text-sm font-medium text-text-muted hover:text-warning transition-colors"
               >
-                Stop Reading
+                {t('domains.books.stopReading')}
               </button>
               <BookActionsMenu
                 items={[
-                  { label: 'Edit', icon: Pencil, onClick: () => setShowEdit(true) },
-                  { label: 'Quotes', icon: Quote, onClick: () => setShowQuotes(true) },
-                  { label: 'Delete', icon: Trash2, onClick: confirmDelete, tone: 'danger' as const },
+                  { label: t('common.edit'), icon: Pencil, onClick: () => setShowEdit(true) },
+                  { label: t('domains.books.quotesAction'), icon: Quote, onClick: () => setShowQuotes(true) },
+                  { label: t('common.delete'), icon: Trash2, onClick: confirmDelete, tone: 'danger' as const },
                 ]}
               />
             </div>
@@ -675,20 +713,20 @@ export function BookItem({
                   <img src={book.cover_url} alt="" className="w-10 h-14 object-cover rounded flex-shrink-0 opacity-70" />
                 )}
                 <div>
-                  <Dialog.Title className="text-base font-medium text-text mb-0.5">Remove this book?</Dialog.Title>
-                  <p className="text-sm text-text-secondary">
-                    <span className="font-medium text-text">{book.title}</span> will be permanently deleted.
-                  </p>
+                  <Dialog.Title className="text-base font-medium text-text mb-0.5">{t('domains.books.removeBookQ')}</Dialog.Title>
+                  <Dialog.Description className="text-sm text-text-secondary">
+                    {t('domains.books.removeBookBody', { title: book.title })}
+                  </Dialog.Description>
                 </div>
               </div>
               <div className="flex gap-3">
                 <button onClick={() => setShowDeleteConfirm(false)}
                   className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button onClick={() => { setShowDeleteConfirm(false); onDelete(book.id) }}
                   className="flex-[2] py-3 bg-danger/15 text-danger font-medium rounded-xl hover:bg-danger/25 transition-colors">
-                  Delete
+                  {t('common.delete')}
                 </button>
               </div>
             </Dialog.Content>
@@ -705,16 +743,18 @@ export function BookItem({
             is intentionally not shown here: every card in a given tab already
             shares one status (Reading / To Read / Finished / Abandoned), so
             repeating it per-card was pure noise. */}
-        <div
+        <button
+          type="button"
+          aria-label={t('domains.books.openBook', { title: book.title })}
           onClick={() => navigate(`/books/${book.id}`)}
-          className="relative aspect-[2/3] rounded-lg overflow-hidden shadow-md ring-1 ring-black/5 cursor-pointer bg-surface-2 flex items-center justify-center"
+          className="relative aspect-[2/3] rounded-lg overflow-hidden shadow-md ring-1 ring-black/5 cursor-pointer bg-surface-2 flex items-center justify-center w-full"
         >
           {book.cover_url ? (
             <img src={book.cover_url} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" />
           ) : (
             <span className="text-4xl opacity-20">📘</span>
           )}
-        </div>
+        </button>
 
         {/* Title / author — sits below the cover on the page background,
             no bordered card wrapping it, matching Apple Books' library grid. */}
@@ -729,7 +769,7 @@ export function BookItem({
             {book.author && (
               <button
                 onClick={e => { e.stopPropagation(); navigate(`/books/author/${encodeURIComponent(book.author!)}`) }}
-                className="text-[11px] text-text-muted truncate hover:text-accent transition-colors text-left block mt-0.5 w-full"
+                className="text-xs text-text-muted truncate hover:text-accent transition-colors text-left block mt-0.5 w-full"
               >
                 {book.author}
               </button>
@@ -737,15 +777,15 @@ export function BookItem({
           </div>
           <BookActionsMenu
             items={[
-              { label: 'Edit', icon: Pencil, onClick: () => setShowEdit(true) },
-              { label: 'Quotes', icon: Quote, onClick: () => setShowQuotes(true) },
-              ...(book.status === 'to-read' ? [{ label: 'Start reading', icon: BookOpen, onClick: handleStartReading }] : []),
+              { label: t('common.edit'), icon: Pencil, onClick: () => setShowEdit(true) },
+              { label: t('domains.books.quotesAction'), icon: Quote, onClick: () => setShowQuotes(true) },
+              ...(book.status === 'to-read' ? [{ label: t('domains.books.startReading'), icon: BookOpen, onClick: handleStartReading }] : []),
               ...(book.status === 'reading' ? [
-                { label: 'Mark finished', icon: CheckCheck, onClick: () => setShowFinish(true) },
-                { label: 'Abandon', icon: BookX, onClick: () => setShowAbandon(true) },
+                { label: t('domains.books.markFinishedShort'), icon: CheckCheck, onClick: () => setShowFinish(true) },
+                { label: t('domains.books.abandonAction'), icon: BookX, onClick: () => setShowAbandon(true) },
               ] : []),
-              ...(book.status === 'finished' && book.reflection ? [{ label: showReflection ? 'Hide reflection' : 'Show reflection', icon: showReflection ? ChevronUp : ChevronDown, onClick: () => setShowReflection(v => !v) }] : []),
-              { label: 'Delete', icon: Trash2, onClick: confirmDelete, tone: 'danger' as const },
+              ...(book.status === 'finished' && book.reflection ? [{ label: t(showReflection ? 'domains.books.hideReflection' : 'domains.books.showReflection'), icon: showReflection ? ChevronUp : ChevronDown, onClick: () => setShowReflection(v => !v) }] : []),
+              { label: t('common.delete'), icon: Trash2, onClick: confirmDelete, tone: 'danger' as const },
             ]}
           />
         </div>
@@ -762,10 +802,10 @@ export function BookItem({
             update; the percentage is the only text shown. */}
         {book.status === 'reading' && (
           <button onClick={() => setShowProgress(true)} className="mt-2 group/prog">
-            <div className="h-1 bg-surface-2 rounded-full overflow-hidden">
+            <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={t('domains.books.progress')} className="h-1 bg-surface-2 rounded-full overflow-hidden">
               <div className="h-full bg-accent rounded-full transition-all" style={{ width: `${pct}%` }} />
             </div>
-            <span className="text-[10px] text-text-muted mt-1 block group-hover/prog:text-accent transition-colors">{pct}%</span>
+            <span className="text-xs text-text-muted mt-1 block group-hover/prog:text-accent transition-colors">{formatPercent(pct / 100)}</span>
           </button>
         )}
 
@@ -773,8 +813,8 @@ export function BookItem({
         {book.shelves && Array.isArray(book.shelves) && book.shelves.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1.5">
             {(book.shelves as any[]).map((shelf: string) => (
-              <span key={shelf} className="text-[9px] bg-surface-2 border border-border/80 text-text-muted px-2 py-0.5 rounded-md font-medium">
-                {shelf}
+              <span key={shelf} className="text-xs bg-surface-2 border border-border/80 text-text-muted px-2 py-0.5 rounded-md font-medium">
+                {shelfLabel(shelf)}
               </span>
             ))}
           </div>
@@ -782,14 +822,14 @@ export function BookItem({
 
         {/* Finished: reflection snippet */}
         {book.status === 'finished' && book.reflection && (
-          <p className="text-[11px] text-text-muted italic line-clamp-2 leading-relaxed mt-1.5">
+          <p className="text-xs text-text-muted italic line-clamp-2 leading-relaxed mt-1.5">
             {book.reflection.split('\n').find(l => l && !l.startsWith('**')) || ''}
           </p>
         )}
 
         {/* Abandoned: reason */}
         {book.status === 'abandoned' && book.abandon_reason && (
-          <p className="text-[11px] text-text-muted italic mt-1.5">"{book.abandon_reason}"</p>
+          <p className="text-xs text-text-muted italic mt-1.5">"{book.abandon_reason}"</p>
         )}
 
         {/* Expandable reflection */}
@@ -798,7 +838,7 @@ export function BookItem({
             {book.reflection.split('\n\n').map((section, i) => (
               <div key={i}>
                 {section.split('\n').map((line, j) => (
-                  <p key={j} className={clsx('text-[11px] leading-relaxed',
+                  <p key={j} className={clsx('text-xs leading-relaxed',
                     line.startsWith('**') ? 'font-medium text-text-secondary mb-0.5' : 'text-text-muted'
                   )}>
                     {line.replace(/\*\*/g, '')}
@@ -830,20 +870,20 @@ export function BookItem({
                 <img src={book.cover_url} alt="" className="w-10 h-14 object-cover rounded flex-shrink-0 opacity-70" />
               )}
               <div>
-                <Dialog.Title className="text-base font-medium text-text mb-0.5">Remove this book?</Dialog.Title>
-                <p className="text-sm text-text-secondary">
-                  <span className="font-medium text-text">{book.title}</span> will be permanently deleted.
-                </p>
+                <Dialog.Title className="text-base font-medium text-text mb-0.5">{t('domains.books.removeBookQ')}</Dialog.Title>
+                <Dialog.Description className="text-sm text-text-secondary">
+                  {t('domains.books.removeBookBody', { title: book.title })}
+                </Dialog.Description>
               </div>
             </div>
             <div className="flex gap-3">
               <button onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 py-3 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">
-                Cancel
+                className="flex-1 py-3 min-h-11 bg-surface-2 text-text font-medium rounded-xl hover:bg-muted transition-colors">
+                {t('common.cancel')}
               </button>
               <button onClick={() => { setShowDeleteConfirm(false); onDelete(book.id) }}
-                className="flex-[2] py-3 bg-danger/15 text-danger font-medium rounded-xl hover:bg-danger/25 transition-colors">
-                Delete
+                className="flex-[2] py-3 min-h-11 bg-danger/15 text-danger font-medium rounded-xl hover:bg-danger/25 transition-colors">
+                {t('common.delete')}
               </button>
             </div>
           </Dialog.Content>

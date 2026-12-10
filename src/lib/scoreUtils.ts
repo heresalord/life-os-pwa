@@ -1,5 +1,5 @@
-import type { LifeOSDatabase } from '../db'
-import { enqueueOutboxItem } from './sync'
+import { selectRows, updateRow } from './online'
+import type { DailyRecord, Task } from '../types/models'
 
 export function calculateDayScore(
   tasks: { completed: boolean; skipped: boolean }[],
@@ -29,44 +29,28 @@ export function calculateDayScore(
   return Math.round((taskPct + moodScore + energyScore) / 3)
 }
 
-export async function syncDayScore(db: LifeOSDatabase, userId: string, date: string) {
+/**
+ * Recompute and persist the day score after a task change. Best-effort:
+ * the task mutation itself already succeeded online, so a score failure
+ * is logged, not surfaced as a failed task action.
+ */
+export async function refreshDayScore(userId: string, date: string) {
   try {
-    const tasks = (await db.tasks.where('date').equals(date).toArray()).filter(
-      t => !(t as { deleted_at?: string | null }).deleted_at
+    const tasks = await selectRows<Task>('tasks', userId, q => q.eq('date', date))
+    const records = await selectRows<DailyRecord>('daily_records', userId, q =>
+      q.eq('date', date),
     )
-    const record = await db.daily_records
-      .where('date')
-      .equals(date)
-      .filter(r => r.user_id === userId && !(r as { deleted_at?: string | null }).deleted_at)
-      .first()
+    const record = records[0]
     if (!record) return null
 
     const score = calculateDayScore(tasks, record.mood, record.energy_am, record.energy_pm)
-
     if (record.day_score !== score) {
-      const updatedRecord = {
-        ...record,
-        day_score: score,
-        updated_at: new Date().toISOString(),
-      }
-      await db.transaction('rw', [db.daily_records, db.outbox], async () => {
-        await db.daily_records.put(
-          updatedRecord as Parameters<LifeOSDatabase['daily_records']['put']>[0]
-        )
-        await enqueueOutboxItem(
-          db,
-          'daily_records',
-          'update',
-          updatedRecord.id,
-          updatedRecord as unknown as Record<string, unknown>,
-          record.updated_at || null
-        )
-      })
+      await updateRow('daily_records', record.id, { day_score: score })
       return score
     }
     return record.day_score
   } catch (err) {
-    console.error('Failed to sync day score:', err)
+    console.error('Failed to refresh day score:', err)
     return null
   }
 }

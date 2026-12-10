@@ -5,8 +5,11 @@ import { useTaskMutations } from '../../../hooks/useTaskMutations'
 import { useAppStore } from '../../../store/useAppStore'
 import { haptic } from '../../../lib/haptic'
 import clsx from 'clsx'
+import { useTranslation } from '../../../i18n'
 
 export function TasksTodayWidget() {
+  const { t } = useTranslation()
+  const markCompleteLabel = (title: string) => t('daily.focus.mark_complete', { title })
   const navigate = useNavigate()
   const { selectedDate } = useAppStore()
   const { data: tasks = [], isLoading } = useTasksQuery(selectedDate)
@@ -40,16 +43,16 @@ export function TasksTodayWidget() {
   return (
     <div
       onClick={() => navigate('/tasks')}
-      className="bg-surface border border-border rounded-2xl p-4.5 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
+      className="bg-surface border border-border rounded-[20px] p-4 flex flex-col h-full cursor-pointer hover:border-accent/40 hover:shadow-sm transition-all group"
     >
       {/* Header */}
       <div className="flex items-center justify-between mb-3 flex-shrink-0">
         <div className="flex items-center gap-2">
           <CheckSquare size={15} className="text-accent group-hover:scale-110 transition-transform" />
-          <span className="font-semibold text-text uppercase tracking-wider text-[11px]">Today's Focus Tasks</span>
+          <span className="font-semibold text-text uppercase tracking-wider text-xs">{t('daily.focus.tasks_today')}</span>
         </div>
-        <span className="text-[10px] text-text-muted">
-          {tasks.filter(t => t.completed).length}/{tasks.length} done
+        <span className="text-xs text-text-muted">
+          {t('daily.focus.done_count', { completed: tasks.filter(task => task.completed).length, total: tasks.length })}
         </span>
       </div>
 
@@ -61,8 +64,8 @@ export function TasksTodayWidget() {
           </div>
         ) : pendingTasks.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full py-4 text-center text-text-muted">
-            <p className="text-xs italic">All caught up! ✨</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Tap to view all tasks</p>
+            <p className="text-xs italic">{t('daily.focus.all_caught_up')}</p>
+            <p className="text-xs opacity-75 mt-0.5">{t('daily.focus.view_all_tasks')}</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -72,7 +75,7 @@ export function TasksTodayWidget() {
                 onClick={(e) => handleToggleComplete(e, t.id, t.completed)}
                 className="flex items-center gap-3 p-2 bg-surface-2/60 border border-border/40 hover:bg-surface-2 rounded-xl transition-colors group/item"
               >
-                <button type="button" className="text-text-secondary hover:text-accent transition-colors flex-shrink-0">
+                <button type="button" aria-label={markCompleteLabel(t.title)} className="min-w-11 min-h-11 -my-2 -ml-2 inline-flex items-center justify-center text-text-secondary hover:text-accent transition-colors flex-shrink-0">
                   <Circle size={14} className="group-hover/item:scale-110 transition-transform" />
                 </button>
 
