@@ -6,7 +6,7 @@
 // modified by this slice. See docs/mcp/SETUP.md.
 
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, Loader2 } from 'lucide-react'
+import { Bot, Check, Copy, Loader2 } from 'lucide-react'
 import clsx from 'clsx'
 import { useAppStore } from '../../store/useAppStore'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
@@ -21,6 +21,64 @@ import {
   type AgentAuditRow,
   type AgentGrantRow,
 } from '../../lib/mcp/grants'
+
+// Public OAuth client registered for the Muse app (PKCE, no secret).
+// Shared by all Kairo users connecting from Muse; each user still
+// signs in and approves their own permissions.
+const MUSE_CLIENT_ID = 'dd905ee1-d15e-4ca9-a88e-8d76bd98a7aa'
+
+function mcpServerUrl(): string {
+  const base = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '')
+  return base ? `${base}/functions/v1/mcp` : ''
+}
+
+function CopyField({ label, value, copyLabel, copiedLabel }: {
+  label: string
+  value: string
+  copyLabel: string
+  copiedLabel: string
+}) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Clipboard unavailable; the value stays visible for manual copy.
+    }
+  }
+  return (
+    <div>
+      <p className="mb-1 text-xs font-medium text-text-secondary">{label}</p>
+      <div className="flex items-center gap-2 rounded-xl border border-border/70 bg-bg px-3 py-2">
+        <code className="min-w-0 flex-1 truncate font-mono text-xs text-text">{value}</code>
+        <button
+          type="button"
+          onClick={() => void copy()}
+          aria-label={`${copyLabel}: ${label}`}
+          className="flex shrink-0 items-center gap-1 rounded-full border border-border/70 px-2.5 py-1 text-xs font-medium text-text-secondary"
+        >
+          {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+          {copied ? copiedLabel : copyLabel}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Steps({ title, steps }: { title: string; steps: string[] }) {
+  return (
+    <div>
+      <h3 className="mb-1.5 text-sm font-semibold text-text">{title}</h3>
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-text-secondary">
+        {steps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+    </div>
+  )
+}
 
 export function ConnectedAgents() {
   const locale = useAppStore((state) => state.locale)
@@ -99,6 +157,18 @@ export function ConnectedAgents() {
         <h2 className="font-display text-lg font-semibold text-text">{t.agentsTitle}</h2>
         <p className="mt-1 text-sm text-text-secondary">{t.agentsIntro}</p>
       </div>
+
+      <article className="space-y-4 rounded-2xl border border-border/70 bg-surface p-4">
+        <div>
+          <h3 className="text-sm font-semibold text-text">{t.connectTitle}</h3>
+          <p className="mt-1 text-sm text-text-secondary">{t.connectIntro}</p>
+        </div>
+        <CopyField label={t.serverUrlLabel} value={mcpServerUrl()} copyLabel={t.copy} copiedLabel={t.copied} />
+        <Steps title={t.museTitle} steps={t.museSteps} />
+        <CopyField label={t.museClientIdLabel} value={MUSE_CLIENT_ID} copyLabel={t.copy} copiedLabel={t.copied} />
+        <Steps title={t.otherTitle} steps={t.otherSteps} />
+        <p className="text-xs text-text-secondary">{t.connectNote}</p>
+      </article>
 
       {message && (
         <p className="text-sm text-success" role="status">
